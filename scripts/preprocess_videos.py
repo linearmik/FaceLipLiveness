@@ -53,6 +53,9 @@ def main() -> None:
             utt_type, label = parse_name(vid.stem)
             meta_path = vid.parent / "meta.json"
             meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+            sidecar = vid.with_suffix(".json")  # 녹화 도구가 남긴 영상별 정보 (챌린지 시작 시점 등)
+            if sidecar.exists():
+                meta.update(json.loads(sidecar.read_text(encoding="utf-8")))
             utt = process_video(vid, utt_type, label, speaker_id=rel.parts[0],
                                 meta=meta, model_path=args.model)
             save_utterance(dst, utt)
