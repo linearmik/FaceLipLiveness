@@ -1,4 +1,4 @@
-# 모듈 인터페이스 규격 (v0.3)
+# 모듈 인터페이스 규격 (v0.4)
 
 > 작성: 김선형 | 상태: 초안 (팀 회의 합의 후 v1.0으로 고정)
 > 규칙: 이 문서에 적힌 형식은 합의 없이 바꾸지 않는다. 바꿀 때는 버전을 올리고 맨 아래 변경 이력에 남긴다.
@@ -42,7 +42,8 @@ data/                                     # git에 올리지 않음 (.gitignore)
 │       └── 20261105_s1/                  # 날짜_세션
 │           ├── digit_3_r1.mp4            # 숫자 단독 발화 (숫자 3, 1회차)
 │           ├── digit_3_r1.json           # 영상별 정보 (녹화 도구가 자동 생성)
-│           ├── fixed_r1.mp4              # 고정 개인 문장 (1회차)
+│           ├── fixed_r1.mp4              # 고정 개인 문장, 본인 문장 (1회차)
+│           ├── fixed_S001_r1.mp4         # S001의 고정 문장을 따라 한 모방 발화
 │           ├── challenge_3719_r1.mp4     # 랜덤 챌린지 시퀀스
 │           └── meta.json                 # 조명, 안경 여부, 카메라 등
 ├── processed/                            # 전처리 결과 (.npz), raw와 같은 폴더 구조
@@ -53,14 +54,15 @@ data/                                     # git에 올리지 않음 (.gitignore)
 파일명 규칙: `<utt_type>[_<label>]_r<회차>.mp4`
 
 녹화 도구: `python scripts/record_session.py --speaker S001 --fixed-text "<고정 문장>"`
+- 모방 녹화: `python scripts/record_session.py --speaker S002 --imitate S001 --fixed-text "<S001의 문장>"` (기본 20회)
 - 화면에 숫자/문장을 띄우고 위 규칙대로 저장한다. 저장 영상은 거울 반전 없는 원본이다.
 - 숫자 발음 표기 (초안, 이현진 확정): 0 공, 1 일, 2 이, 3 삼, 4 사, 5 오, 6 육, 7 칠, 8 팔, 9 구
-- 영상별 `.json`: `fps_measured`, `lead_sec`, `slot_sec`, `prompt_onsets_sec`(각 숫자/문장이 화면에 뜬 시각, 영상 첫 프레임 기준 초), 챌린지는 `digits`, `text`
+- 영상별 `.json`: `fps_measured`, `lead_sec`, `slot_sec`, `prompt_onsets_sec`(각 숫자/문장이 화면에 뜬 시각, 영상 첫 프레임 기준 초), `prompt_durations_sec`, 챌린지는 `digits`, `text`, 고정 문장은 `text`, `owner`, `imitation`
 - 전처리 시 `meta.json`(세션)과 영상별 `.json`이 합쳐져 `Utterance.meta`에 들어간다. 립리딩 구간 자르기는 `prompt_onsets_sec`를 사용한다.
 
 발화 종류(`utt_type`)는 세 가지:
 - `digit`: 숫자 0~9 단독 발화 (립리딩 학습, 숫자 단위 개인 템플릿)
-- `fixed`: 등록한 고정 개인 문장 (입술 개인화), label은 `"fixed"`
+- `fixed`: 고정 개인 문장 (입술 개인화). 본인 문장은 label `"fixed"`, 남의 문장을 따라 한 모방 발화는 label = 문장 주인 ID (예: `"S001"`)
 - `challenge`: 랜덤 숫자 시퀀스 (챌린지 평가)
 
 ---
@@ -202,20 +204,27 @@ def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
 ## 7. ⑤ 입술 개인화 (`src/personalization/`)
 
 ```python
-def enroll(user_id: str, utts: list[Utterance]) -> None    # 고정 문장 5회
-def score(user_id: str, utt: Utterance) -> PersonalScore
+from src.personalization.dtw import DTWPersonalizer
+
+model = DTWPersonalizer(threshold=0.5)
+model.enroll(user_id, utts)            # 고정 문장 5회 (최소 2회)
+result = model.score(user_id, utt)     # -> PersonalScore
+model.save(path); DTWPersonalizer.load(path)
 ```
 
 | `PersonalScore` 필드 | 설명 |
 |------|------|
-| `distance` | v1: DTW 거리 (lip_lm 시퀀스) / v2: 샴 임베딩 거리 |
-| `score` | 0~1, 높을수록 본인 |
-| `passed` | |
+| `distance` | v1: 등록 템플릿들과의 DTW 거리 중 최솟값 / v2: 샴 임베딩 거리 |
+| `score` | 0~1, 높을수록 본인 (아래 정의) |
+| `passed` | `score >= threshold` |
 | `method` | `"dtw"` / `"siamese"` |
 
-- 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80)으로 펼쳐서 사용
-- 템플릿: 등록 발화 5개를 모두 저장하고, 인증 시 5개와의 거리 중 **최솟값** 사용 (v1)
-- 숫자 단위 템플릿(선택 기능)도 같은 함수를 `utt_type="digit"`으로 재사용
+- 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면 문장이 뜨기 전 준비 구간을 자르고, `valid=False` 프레임은 뺀다.
+- DTW: 프레임 간 유클리드 거리, Sakoe-Chiba 밴드 30%, 누적 거리를 (n + m)으로 나눠 길이 정규화.
+- score: 등록 발화끼리의 DTW 거리 중앙값을 `ref`(그 사람의 평소 흔들림)로 두고 `score = clip(2·ref / (ref + d), 0, 1)`. 평소 흔들림 수준이면 1, 멀어질수록 0으로 간다.
+- 평가: `python scripts/eval_personalization.py` → 사람별, 전체 EER 표 + `results/personalization/scores.csv`, `score_hist.png`. 임계값은 여기서 나온 EER 지점을 기준으로 `configs/thresholds.yaml`에 넣는다.
+- 지표 함수는 `src/common/metrics.py` (`eer`, `far_frr`)를 공용으로 쓴다.
+- 숫자 단위 템플릿(선택 기능)도 같은 클래스를 `utt_type="digit"` 발화로 재사용
 
 ---
 
@@ -299,3 +308,4 @@ valid_ratio_min: 0.8
 | v0.1 | 2026-11-02 | 초안, 전처리 v0 코드와 함께 작성 | 김선형 |
 | v0.2 | 2026-11-02 | sharpness를 얼굴 중앙 영역으로 계산, 최소 기준 100 → 20 | 김선형 |
 | v0.3 | 2026-11-02 | 녹화 도구, 영상별 .json(prompt_onsets_sec) 추가 | 김선형 |
+| v0.4 | 2026-11-02 | 모방 발화 파일명 규칙, DTW 개인화 v1, EER 평가 | 김선형 |

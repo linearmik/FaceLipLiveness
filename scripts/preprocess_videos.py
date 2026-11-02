@@ -16,12 +16,13 @@ VIDEO_EXTS = {".mp4", ".avi", ".mov"}
 
 
 def parse_name(stem: str) -> tuple[str, str]:
+    # fixed_r1 -> 본인 문장, fixed_S001_r1 -> S001 문장 모방
     parts = stem.split("_")
     utt_type = parts[0]
     if utt_type not in UTT_TYPES:
         raise ValueError(f"알 수 없는 발화 종류: {stem}")
     if utt_type == "fixed":
-        return utt_type, "fixed"
+        return utt_type, parts[1] if len(parts) >= 3 else "fixed"
     if len(parts) < 2:
         raise ValueError(f"라벨이 없습니다: {stem}")
     return utt_type, parts[1]

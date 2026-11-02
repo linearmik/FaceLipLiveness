@@ -1,4 +1,5 @@
 # 데이터 수집 녹화 도구: space 녹화, r 마지막 다시, s 건너뛰기, q 종료
+# 모방 녹화: --imitate S001 --fixed-text "S001의 문장" -> fixed_S001_r1.mp4
 from __future__ import annotations
 
 import argparse
@@ -84,8 +85,11 @@ def build_items(args, rng: random.Random) -> list[Item]:
     if "fixed" in types:
         if not args.fixed_text:
             sys.exit("--fixed-text 로 고정 개인 문장을 넣어 주세요.")
-        items += [Item("fixed", "fixed", [(args.fixed_text, args.fixed_sec)], args.fixed_text,
-                       {"text": args.fixed_text}) for _ in range(args.fixed_reps)]
+        label = args.imitate or "fixed"  # 모방이면 label = 따라 한 사람 ID
+        preview = f"{args.imitate} 문장 따라 하기: {args.fixed_text}" if args.imitate else args.fixed_text
+        meta = {"text": args.fixed_text, "owner": args.imitate or args.speaker, "imitation": bool(args.imitate)}
+        items += [Item("fixed", label, [(args.fixed_text, args.fixed_sec)], preview, dict(meta))
+                  for _ in range(args.fixed_reps)]
     if "challenge" in types:
         for _ in range(args.challenges):
             ds = random_digits(args.challenge_len, rng)
@@ -99,7 +103,7 @@ def build_items(args, rng: random.Random) -> list[Item]:
 
 
 def next_path(session_dir: Path, item: Item) -> Path:
-    stem = item.utt_type if item.utt_type == "fixed" else f"{item.utt_type}_{item.label}"
+    stem = "fixed" if item.label == "fixed" else f"{item.utt_type}_{item.label}"
     r = 1
     while (session_dir / f"{stem}_r{r}.mp4").exists():
         r += 1
@@ -139,6 +143,7 @@ def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args
         "utt_type": item.utt_type, "label": item.label, "fps_measured": round(fps, 3),
         "lead_sec": args.lead_sec, "slot_sec": args.slot_sec,
         "prompt_onsets_sec": [round(o, 3) for o in onsets],
+        "prompt_durations_sec": [d for _, d in item.prompts],
         "recorded_at": time.time(), **item.meta,
     }
     path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -154,6 +159,7 @@ def main() -> None:
     ap.add_argument("--fixed-text", default="")
     ap.add_argument("--fixed-reps", type=int, default=5)
     ap.add_argument("--fixed-sec", type=float, default=3.0)
+    ap.add_argument("--imitate", default="", help="모방 녹화: 따라 할 사람 ID (예: S001)")
     ap.add_argument("--challenges", type=int, default=10)
     ap.add_argument("--challenge-len", type=int, default=3)
     ap.add_argument("--slot-sec", type=float, default=1.0)
@@ -165,6 +171,12 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--out", default=str(ROOT / "data/raw"))
     args = ap.parse_args()
+    if args.imitate:
+        if args.imitate == args.speaker:
+            sys.exit("--imitate 에는 다른 사람 ID를 넣어 주세요.")
+        args.types = "fixed"
+        if "--fixed-reps" not in sys.argv:
+            args.fixed_reps = 20
 
     session_dir = Path(args.out) / args.speaker / args.session
     session_dir.mkdir(parents=True, exist_ok=True)
