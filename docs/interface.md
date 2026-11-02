@@ -1,4 +1,4 @@
-# 모듈 인터페이스 규격 (v0.1)
+# 모듈 인터페이스 규격 (v0.2)
 
 > 작성: 김선형 | 상태: 초안 (팀 회의 합의 후 v1.0으로 고정)
 > 규칙: 이 문서에 적힌 형식은 합의 없이 바꾸지 않는다. 바꿀 때는 버전을 올리고 맨 아래 변경 이력에 남긴다.
@@ -87,7 +87,7 @@ from src.preprocess.landmarker import FaceLandmarker
 | `landmarks` | (478, 2) float32 | MediaPipe Face Landmarker, 픽셀 좌표 |
 | `kps5` | (5, 2) float32 | 얼굴 정렬용 5점 (3.4) |
 | `yaw` | float | 좌우 회전 각도(도), 변환 행렬에서 근사 |
-| `sharpness` | float | 정렬 얼굴의 Laplacian 분산 |
+| `sharpness` | float | 정렬 얼굴 중앙(눈~입) 영역의 Laplacian 분산 |
 | `aligned_face` | (112, 112, 3) uint8 | BGR, ArcFace 입력 |
 | `lip_roi` | (96, 96) uint8 | 흑백 입술 ROI |
 | `lip_lm` | (40, 2) float32 | 정규화된 입술 좌표 (3.5) |
@@ -112,7 +112,8 @@ from src.preprocess.landmarker import FaceLandmarker
 - 5점 순서 (InsightFace 템플릿과 동일): 왼쪽 눈 중심, 오른쪽 눈 중심, 코끝, 왼쪽 입꼬리, 오른쪽 입꼬리. **좌우는 이미지 기준**이며, 코드에서 x좌표로 정렬하므로 MediaPipe 인덱스의 좌우 정의와 무관하다.
 - MediaPipe 인덱스: 홍채 중심 `468`, `473` / 코끝 `1` / 입꼬리 `61`, `291`
 - 정렬: ArcFace 112x112 템플릿으로 유사 변환 (`cv2.estimateAffinePartial2D`, insightface `norm_crop`과 같은 방식)
-- 품질 프레임 기준 (초안): `|yaw| ≤ 20°`, `sharpness ≥ 100`, 선명도 상위 k=5장
+- 품질 프레임 기준 (초안): `|yaw| ≤ 20°`, `sharpness ≥ 20`을 통과한 프레임 중 선명도 상위 k=5장
+- sharpness는 머리카락 영향을 빼기 위해 정렬 얼굴의 눈~입 영역만 사용한다 (웹캠 실측: 어두운 실내 정면 약 44)
 
 ### 3.5 입술 ROI와 입술 랜드마크
 
@@ -289,3 +290,4 @@ valid_ratio_min: 0.8
 | 버전 | 날짜 | 내용 | 작성 |
 |------|------|------|------|
 | v0.1 | 2026-11-02 | 초안, 전처리 v0 코드와 함께 작성 | 김선형 |
+| v0.2 | 2026-11-02 | sharpness를 얼굴 중앙 영역으로 계산, 최소 기준 100 → 20 | 김선형 |

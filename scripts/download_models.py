@@ -1,7 +1,3 @@
-"""전처리에 필요한 모델 파일을 models/ 에 내려받는다.
-
-실행: python scripts/download_models.py
-"""
 from pathlib import Path
 from urllib.request import urlretrieve
 

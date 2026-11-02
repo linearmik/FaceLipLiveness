@@ -1,4 +1,3 @@
-"""geometry 단위 테스트: 정규화가 위치, 회전, 크기에 영향받지 않는지 확인."""
 import numpy as np
 
 from src.preprocess import geometry as G
@@ -6,13 +5,12 @@ from src.preprocess.pipeline import _forward_fill, _target_source_indices
 
 
 def make_landmarks(seed: int = 0) -> np.ndarray:
-    """눈, 입, 코 위치가 그럴듯한 가짜 478점 랜드마크."""
     rng = np.random.default_rng(seed)
     lm = rng.uniform(150, 250, size=(478, 2)).astype(np.float32)
-    lm[33], lm[263] = (140, 150), (260, 150)        # 눈 바깥끝
-    lm[468], lm[473] = (165, 150), (235, 150)       # 홍채 중심
-    lm[1] = (200, 200)                              # 코끝
-    lm[61], lm[291] = (170, 240), (230, 240)        # 입꼬리
+    lm[33], lm[263] = (140, 150), (260, 150)
+    lm[468], lm[473] = (165, 150), (235, 150)
+    lm[1] = (200, 200)
+    lm[61], lm[291] = (170, 240), (230, 240)
     return lm
 
 
@@ -34,11 +32,10 @@ def test_normalize_is_invariant_to_similarity_transform():
 
 
 def test_normalize_centers_mouth():
-    lm = make_landmarks()
-    out = G.normalize_lip_landmarks(lm)
+    out = G.normalize_lip_landmarks(make_landmarks())
     corners = out[np.searchsorted(G.LIP_IDX, [61, 291])]
     np.testing.assert_allclose(corners.mean(axis=0), 0.0, atol=1e-5)
-    np.testing.assert_allclose(corners[:, 1], 0.0, atol=1e-5)  # 입꼬리가 수평
+    np.testing.assert_allclose(corners[:, 1], 0.0, atol=1e-5)
 
 
 def test_kps5_order_is_left_to_right_regardless_of_index_order():
@@ -60,10 +57,16 @@ def test_lip_roi_puts_mouth_center_in_middle():
 
 
 def test_align_face_shape():
-    lm = make_landmarks()
-    img = np.full((400, 400, 3), 128, np.uint8)
-    out = G.align_face(img, G.get_kps5(lm))
+    out = G.align_face(np.full((400, 400, 3), 128, np.uint8), G.get_kps5(make_landmarks()))
     assert out.shape == (112, 112, 3)
+
+
+def test_sharpness_ignores_hair_region():
+    rng = np.random.default_rng(0)
+    face = np.full((112, 112), 128, np.uint8)
+    hairy = face.copy()
+    hairy[:30] = rng.integers(0, 255, size=(30, 112))
+    assert G.face_sharpness(hairy) == G.face_sharpness(face)
 
 
 def test_forward_fill():
@@ -73,6 +76,6 @@ def test_forward_fill():
 
 
 def test_resample_30_to_25fps():
-    idx = _target_source_indices(n_src=60, src_fps=30.0)  # 2초
+    idx = _target_source_indices(n_src=60, src_fps=30.0)
     assert len(idx) == 50 and idx[0] == 0 and idx[-1] <= 59
     assert all(b >= a for a, b in zip(idx, idx[1:]))

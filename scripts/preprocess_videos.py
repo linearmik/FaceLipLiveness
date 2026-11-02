@@ -1,13 +1,4 @@
-"""data/raw 의 녹화 영상을 data/processed 의 .npz 로 일괄 변환한다.
-
-입력 구조 (docs/interface.md 2장):
-    data/raw/<speaker_id>/<session>/<utt_type>[_<label>]_r<회차>.mp4
-    data/raw/<speaker_id>/<session>/meta.json   (선택)
-
-예:
-    python scripts/preprocess_videos.py
-    python scripts/preprocess_videos.py --input data/raw/S001 --overwrite
-"""
+# data/raw/<speaker>/<session>/<utt_type>[_<label>]_r<n>.mp4 -> data/processed/...npz
 from __future__ import annotations
 
 import argparse
@@ -25,7 +16,6 @@ VIDEO_EXTS = {".mp4", ".avi", ".mov"}
 
 
 def parse_name(stem: str) -> tuple[str, str]:
-    """'digit_3_r1' -> ('digit', '3'), 'challenge_3719_r2' -> ('challenge', '3719'), 'fixed_r1' -> ('fixed', 'fixed')."""
     parts = stem.split("_")
     utt_type = parts[0]
     if utt_type not in UTT_TYPES:
@@ -40,8 +30,7 @@ def parse_name(stem: str) -> tuple[str, str]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", default=str(ROOT / "data/raw"))
-    ap.add_argument("--raw-root", default=str(ROOT / "data/raw"),
-                    help="speaker_id 를 계산할 기준 폴더")
+    ap.add_argument("--raw-root", default=str(ROOT / "data/raw"))
     ap.add_argument("--output", default=str(ROOT / "data/processed"))
     ap.add_argument("--model", default=str(ROOT / "models/face_landmarker.task"))
     ap.add_argument("--overwrite", action="store_true")
@@ -67,7 +56,7 @@ def main() -> None:
             utt = process_video(vid, utt_type, label, speaker_id=rel.parts[0],
                                 meta=meta, model_path=args.model)
             save_utterance(dst, utt)
-        except Exception as e:  # 한 파일 실패가 전체를 멈추지 않도록
+        except Exception as e:
             n_fail += 1
             print(f"[fail] {rel}: {e}")
             continue

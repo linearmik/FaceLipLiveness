@@ -1,12 +1,4 @@
-"""웹캠으로 전처리 결과를 눈으로 확인하는 도구.
-
-- 초록 점: 입술 40점
-- 숫자 0~4: 정렬용 5점 (0 왼눈, 1 오른눈, 2 코, 3 왼입꼬리, 4 오른입꼬리, 이미지 기준)
-- 오른쪽 창: 정렬된 얼굴 112x112, 입술 ROI 96x96
-- 고개를 좌우로 돌려 yaw 부호와 크기가 맞는지 확인할 것
-
-실행: python scripts/debug_webcam.py  (q 로 종료)
-"""
+# 전처리 결과 확인용 (q 종료), 숫자 0~4는 정렬용 5점
 from __future__ import annotations
 
 import sys
@@ -33,9 +25,7 @@ def main(cam: int = 0) -> None:
             ok, frame = cap.read()
             if not ok:
                 break
-            t = time.time() - t0
-            if t <= last:  # VIDEO 모드는 타임스탬프가 증가해야 함
-                t = last + 1e-3
+            t = max(time.time() - t0, last + 1e-3)
             last = t
             tic = time.perf_counter()
             r = process_frame(frame, t, lmk)

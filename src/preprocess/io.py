@@ -1,4 +1,3 @@
-"""Utterance <-> .npz 저장/불러오기."""
 from __future__ import annotations
 
 import json

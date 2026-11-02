@@ -1,4 +1,3 @@
-"""MediaPipe Face Landmarker (Tasks API) 래퍼."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,12 +12,7 @@ DEFAULT_MODEL_PATH = Path("models/face_landmarker.task")
 
 
 class FaceLandmarker:
-    """프레임 1장 → (478, 2) 픽셀 좌표 랜드마크 + 4x4 변환 행렬.
-
-    video_mode=True 이면 detect() 의 timestamp_ms 가 반드시 증가해야 한다.
-    영상 파일 하나마다 새 인스턴스를 만들어 쓴다.
-    """
-
+    # video_mode 에서는 timestamp_ms 가 계속 증가해야 하므로 영상마다 새로 만든다
     def __init__(self, model_path: str | Path = DEFAULT_MODEL_PATH, video_mode: bool = True):
         model_path = Path(model_path)
         if not model_path.exists():
