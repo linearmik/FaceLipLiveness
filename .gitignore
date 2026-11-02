@@ -1,0 +1,26 @@
+# 데이터, 모델 (개인정보 / 라이선스 때문에 절대 커밋 금지)
+data/
+models/
+*.mp4
+*.avi
+*.mov
+*.npz
+*.npy
+*.onnx
+*.pth
+*.pt
+*.task
+*.db
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
