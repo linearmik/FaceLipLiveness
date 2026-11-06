@@ -1,8 +1,26 @@
-# 모듈 인터페이스 규격 (v0.4)
+# 모듈 인터페이스 규격 (v0.5)
 
-> 작성: 김선형 | 상태: 초안 (팀 회의 합의 후 v1.0으로 고정)
-> 규칙: 이 문서에 적힌 형식은 합의 없이 바꾸지 않는다. 바꿀 때는 버전을 올리고 맨 아래 변경 이력에 남긴다.
-> 코드 기준: 자료형은 `src/common/types.py`, 전처리는 `src/preprocess/`
+> 작성: 김선형 | 코드 기준: 자료형 `src/common/types.py`, 전처리 `src/preprocess/`, 개인화 `src/personalization/`
+
+### 문서 상태 표시
+
+| 표시 | 의미 | 바꾸는 방법 |
+|------|------|-------------|
+| ✅ **확정** | 코드로 구현되어 있고 다른 모듈이 이미 사용하는 형식 | 팀 합의 후 변경, 변경 이력에 기록 |
+| 💡 **제안** | 담당자가 구현할 때 참고하라고 적어 둔 초안 | **담당자가 자유롭게 수정**, 구현하면 ✅ 확정으로 바꾸고 변경 이력에 기록 |
+
+제안 부분은 정답이 아니라 출발점이다. 모듈끼리 맞물리는 부분(입력과 출력 형식)만 바뀔 때 상대 담당자에게 알려 주면 된다.
+
+| 장 | 내용 | 담당 | 상태 |
+|----|------|------|------|
+| 1, 2 | 공통 규칙, 데이터 저장 구조 | 김선형 | ✅ 확정 |
+| 3 | ① 전처리 | 김선형 | ✅ 확정 |
+| 4 | ② 얼굴 인식 | 황유림 | 💡 제안 |
+| 5 | ③ 챌린지 | 이현진 | 💡 제안 (단, 숫자 하나씩 표시는 녹화 도구에 반영됨) |
+| 6 | ④ 립리딩 | 이현진 | 💡 제안 |
+| 7 | ⑤ 입술 개인화 | 김선형 | ✅ 확정 (v1 DTW) |
+| 8 | ⑥ 점수 융합, 감사로그 | 황유림 | 💡 제안 |
+| 9, 10 | 설정 파일, 인증 타임라인 | 전원 | 💡 제안 |
 
 ## 0. 모듈 구성과 담당
 
@@ -19,7 +37,7 @@
 
 ---
 
-## 1. 공통 규칙
+## 1. 공통 규칙 ✅ 확정
 
 | 항목 | 규칙 |
 |------|------|
@@ -33,7 +51,7 @@
 
 ---
 
-## 2. 데이터 저장 구조
+## 2. 데이터 저장 구조 ✅ 확정
 
 ```
 data/                                     # git에 올리지 않음 (.gitignore)
@@ -67,7 +85,7 @@ data/                                     # git에 올리지 않음 (.gitignore)
 
 ---
 
-## 3. ① 전처리 (`src/preprocess/`)
+## 3. ① 전처리 (`src/preprocess/`) ✅ 확정
 
 ### 3.1 함수
 
@@ -140,7 +158,9 @@ from src.preprocess.landmarker import FaceLandmarker
 
 ---
 
-## 4. ② 얼굴 인식 (`src/face/`)
+## 4. ② 얼굴 인식 (`src/face/`) 💡 제안
+
+> 황유림 담당. 아래는 출발점이며 자유롭게 수정 가능. 입력(`FrameResult.aligned_face`, 112x112 BGR)은 확정.
 
 ```python
 def embed(aligned_faces: list[np.ndarray]) -> np.ndarray          # (N, 512)
@@ -162,7 +182,9 @@ def identify(aligned_faces: list[np.ndarray], top_k: int = 5) -> list[tuple[str,
 
 ---
 
-## 5. ③ 챌린지 (`src/challenge/`)
+## 5. ③ 챌린지 (`src/challenge/`) 💡 제안
+
+> 이현진 담당. 아래는 출발점이며 자유롭게 수정 가능. 숫자 발음 표기와 "숫자 하나씩 표시"는 녹화 도구에 이미 반영되어 있으니, 바꿀 경우 김선형에게 알려 주면 녹화 도구도 함께 수정한다.
 
 ```python
 def generate(n_digits: int = 3) -> Challenge
@@ -182,7 +204,9 @@ def consume(challenge_id: str) -> Challenge   # 한 번 쓰면 재사용 불가 
 
 ---
 
-## 6. ④ 립리딩 (`src/lipreading/`)
+## 6. ④ 립리딩 (`src/lipreading/`) 💡 제안
+
+> 이현진 담당. 아래는 출발점이며 자유롭게 수정 가능. 입력(`Utterance` .npz의 `roi`, `prompt_onsets_sec`)은 확정.
 
 ```python
 def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
@@ -201,7 +225,7 @@ def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
 
 ---
 
-## 7. ⑤ 입술 개인화 (`src/personalization/`)
+## 7. ⑤ 입술 개인화 (`src/personalization/`) ✅ 확정 (v1 DTW)
 
 ```python
 from src.personalization.dtw import DTWPersonalizer
@@ -228,7 +252,9 @@ model.save(path); DTWPersonalizer.load(path)
 
 ---
 
-## 8. ⑥ 점수 융합 (`src/fusion/`)
+## 8. ⑥ 점수 융합 (`src/fusion/`) 💡 제안
+
+> 황유림 담당. 아래는 출발점이며 자유롭게 수정 가능. 거부 사유 코드는 데모 화면에 표시되므로 정해지면 김선형에게 알려 줄 것.
 
 ```python
 def decide(face: FaceScore, lip: LipReadResult, personal: PersonalScore | None) -> Decision
@@ -268,7 +294,7 @@ def decide(face: FaceScore, lip: LipReadResult, personal: PersonalScore | None) 
 
 ---
 
-## 9. 설정 파일 (`configs/thresholds.yaml`)
+## 9. 설정 파일 (`configs/thresholds.yaml`) 💡 제안
 
 ```yaml
 face_thr: 0.40          # 유림: buffalo_l 검증셋에서 조정
@@ -283,7 +309,7 @@ valid_ratio_min: 0.8
 
 ---
 
-## 10. 인증 1회 타임라인 (목표 6초 이내)
+## 10. 인증 1회 타임라인 (목표 6초 이내) 💡 제안
 
 | 시간 | 화면 | 처리 |
 |------|------|------|
@@ -309,3 +335,4 @@ valid_ratio_min: 0.8
 | v0.2 | 2026-11-02 | sharpness를 얼굴 중앙 영역으로 계산, 최소 기준 100 → 20 | 김선형 |
 | v0.3 | 2026-11-02 | 녹화 도구, 영상별 .json(prompt_onsets_sec) 추가 | 김선형 |
 | v0.4 | 2026-11-02 | 모방 발화 파일명 규칙, DTW 개인화 v1, EER 평가 | 김선형 |
+| v0.5 | 2026-11-06 | 장별 상태 표시 (구현된 부분 확정, 다른 모듈은 제안) | 김선형 |
