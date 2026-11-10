@@ -1,0 +1,329 @@
+# 모듈 인터페이스 규격 (v0.5)
+
+> 작성: 김선형 | 코드 기준: 자료형 `src/common/types.py`, 전처리 `src/preprocess/`, 개인화 `src/personalization/`
+
+| 장 | 내용 | 담당 | 상태 |
+|----|------|------|------|
+| 1, 2 | 공통 규칙, 데이터 저장 구조 | 김선형 |  확정 |
+| 3 | ① 전처리 | 김선형 |  확정 |
+| 4 | ② 얼굴 인식 | 황유림 |  제안 |
+| 5 | ③ 챌린지 | 이현진 |  제안 (단, 숫자 하나씩 표시는 녹화 도구에 반영됨) |
+| 6 | ④ 립리딩 | 이현진 |  제안 |
+| 7 | ⑤ 입술 개인화 | 김선형 |  확정 (v1 DTW) |
+| 8 | ⑥ 점수 융합, 감사로그 | 황유림 |  제안 |
+| 9, 10 | 설정 파일, 인증 타임라인 | 전원 |  제안 |
+
+## 0. 모듈 구성과 담당
+
+| 모듈 | 폴더 | 담당 | 입력 | 출력 |
+|------|------|------|------|------|
+| ① 전처리 | `src/preprocess/` | 김선형 | 영상 프레임 / 영상 파일 | `FrameResult`, `Utterance` (.npz) |
+| ② 얼굴 인식 | `src/face/` | 황유림 | 정렬된 얼굴 112x112 | `FaceScore` |
+| ③ 챌린지 | `src/challenge/` | 이현진 | 없음 | `Challenge` |
+| ④ 립리딩 | `src/lipreading/` | 이현진 | `Utterance` + `Challenge` | `LipReadResult` |
+| ⑤ 입술 개인화 | `src/personalization/` | 김선형 | `Utterance` (고정 문장) | `PersonalScore` |
+| ⑥ 점수 융합 | `src/fusion/` | 황유림 | ②④⑤ 결과 | `Decision` + 감사로그 |
+
+공통 자료형은 `src/common/types.py` 한 파일에 dataclass로 정의되어 있고, 모든 모듈은 이 파일만 import 한다.
+
+---
+
+## 1. 공통 규칙
+
+| 항목 | 규칙 |
+|------|------|
+| 이미지 색상 | OpenCV 기본인 **BGR**, `uint8`. 입술 ROI만 **흑백** `uint8` |
+| 좌표 | 픽셀 좌표 `(x, y)`, 원점은 이미지 왼쪽 위, `float32` |
+| 프레임레이트 | 모든 발화 데이터는 **25 fps**로 맞춰 저장 (웹캠 30 fps는 리샘플링) |
+| 시간 단위 | 초(`float`), 타임스탬프는 Unix time |
+| 화자 ID | 팀/지원자 `S001`부터, OLKAVS 화자 `O` + 원본 ID (예: `O00123`) |
+| 임베딩 | `float32`, L2 정규화된 벡터 |
+| 점수 방향 | 모든 `score`는 **높을수록 본인/정상**. 거리(distance)는 따로 필드로 둔다 |
+
+---
+
+## 2. 데이터 저장 구조 
+
+```
+data/                                     # git에 올리지 않음 (.gitignore)
+├── raw/                                  # 원본 녹화 (외부 공유 금지)
+│   └── S001/
+│       └── 20261105_s1/                  # 날짜_세션
+│           ├── digit_3_r1.mp4            # 숫자 단독 발화 (숫자 3, 1회차)
+│           ├── digit_3_r1.json           # 영상별 정보 (녹화 도구가 자동 생성)
+│           ├── fixed_r1.mp4              # 고정 개인 문장, 본인 문장 (1회차)
+│           ├── fixed_S001_r1.mp4         # S001의 고정 문장을 따라 한 모방 발화
+│           ├── challenge_3719_r1.mp4     # 랜덤 챌린지 시퀀스
+│           └── meta.json                 # 조명, 안경 여부, 카메라 등
+├── processed/                            # 전처리 결과 (.npz), raw와 같은 폴더 구조
+│   └── S001/20261105_s1/digit_3_r1.npz
+└── olkavs/                               # AI Hub 원본, 재배포 금지
+```
+
+파일명 규칙: `<utt_type>[_<label>]_r<회차>.mp4`
+
+녹화 도구: `python scripts/record_session.py --speaker S001 --fixed-text "<고정 문장>"`
+- 모방 녹화: `python scripts/record_session.py --speaker S002 --imitate S001 --fixed-text "<S001의 문장>"` (기본 20회)
+- 화면에 숫자/문장을 띄우고 위 규칙대로 저장한다. 저장 영상은 거울 반전 없는 원본이다.
+- 숫자 발음 표기 (초안, 이현진 확정): 0 공, 1 일, 2 이, 3 삼, 4 사, 5 오, 6 육, 7 칠, 8 팔, 9 구
+- 영상별 `.json`: `fps_measured`, `lead_sec`, `slot_sec`, `prompt_onsets_sec`(각 숫자/문장이 화면에 뜬 시각, 영상 첫 프레임 기준 초), `prompt_durations_sec`, 챌린지는 `digits`, `text`, 고정 문장은 `text`, `owner`, `imitation`
+- 전처리 시 `meta.json`(세션)과 영상별 `.json`이 합쳐져 `Utterance.meta`에 들어간다. 립리딩 구간 자르기는 `prompt_onsets_sec`를 사용한다.
+
+발화 종류(`utt_type`)는 세 가지:
+- `digit`: 숫자 0~9 단독 발화 (립리딩 학습, 숫자 단위 개인 템플릿)
+- `fixed`: 고정 개인 문장 (입술 개인화). 본인 문장은 label `"fixed"`, 남의 문장을 따라 한 모방 발화는 label = 문장 주인 ID (예: `"S001"`)
+- `challenge`: 랜덤 숫자 시퀀스 (챌린지 평가)
+
+---
+
+## 3. ① 전처리 (`src/preprocess/`) 
+
+### 3.1 함수
+
+```python
+from src.preprocess import (
+    process_frame,          # 프레임 1장 -> FrameResult (실시간용)
+    select_quality_frames,  # FrameResult 목록 -> 얼굴 인식용 품질 프레임 최대 k장
+    frames_to_utterance,    # 25fps FrameResult 목록 -> Utterance (실시간용)
+    process_video,          # 영상 파일 -> Utterance (학습 데이터용)
+    save_utterance, load_utterance,  # .npz 저장/불러오기
+)
+from src.preprocess.landmarker import FaceLandmarker
+```
+
+- `process_frame(frame_bgr, timestamp, landmarker)`: `landmarker`는 `FaceLandmarker` 인스턴스. VIDEO 모드에서는 `timestamp`가 반드시 증가해야 한다.
+- `process_video(path, utt_type, label, speaker_id, meta=None)`: 영상마다 내부에서 `FaceLandmarker`를 새로 만든다.
+- 일괄 변환: `python scripts/preprocess_videos.py` (`data/raw` → `data/processed`)
+
+### 3.2 프레임 단위 결과 `FrameResult`
+
+| 필드 | 형태 | 설명 |
+|------|------|------|
+| `face_found` | bool | 얼굴이 없으면 False, 나머지 필드는 None |
+| `timestamp` | float | 초 |
+| `bbox` | (4,) float32 | 랜드마크 외곽 x1, y1, x2, y2 |
+| `landmarks` | (478, 2) float32 | MediaPipe Face Landmarker, 픽셀 좌표 |
+| `kps5` | (5, 2) float32 | 얼굴 정렬용 5점 (3.4) |
+| `yaw` | float | 좌우 회전 각도(도), 변환 행렬에서 근사 |
+| `sharpness` | float | 정렬 얼굴 중앙(눈~입) 영역의 Laplacian 분산 |
+| `aligned_face` | (112, 112, 3) uint8 | BGR, ArcFace 입력 |
+| `lip_roi` | (96, 96) uint8 | 흑백 입술 ROI |
+| `lip_lm` | (40, 2) float32 | 정규화된 입술 좌표 (3.5) |
+
+### 3.3 발화 단위 결과 `Utterance` (`.npz` 한 파일 = 발화 1건)
+
+| 키 | 형태 | 설명 |
+|------|------|------|
+| `roi` | (T, 96, 96) uint8 | 25 fps |
+| `lip_lm` | (T, 40, 2) float32 | |
+| `valid` | (T,) bool | 얼굴 검출 실패 프레임은 False |
+| `fps` | float | 항상 25.0 |
+| `utt_type`, `label`, `speaker_id` | str | |
+| `meta` | dict (npz 안에는 JSON 문자열) | 녹화 조건, 원본 경로, 원본 fps |
+
+- 실패 프레임은 버리지 않고 `valid=False`로 표시하고, 값은 직전 유효 프레임으로 채운다 (시간축 유지). 앞쪽 실패 구간은 첫 유효 프레임으로 채운다.
+- `utt.valid_ratio`가 **0.8 미만**이면 그 발화는 무효(`utt.is_usable()`가 False). 인증 시에는 거부 사유 `"FACE_TRACKING_LOST"`.
+- 리샘플링: 25 fps 각 시점에 가장 가까운 원본 프레임을 고른다 (nearest).
+
+### 3.4 얼굴 정렬
+
+- 5점 순서 (InsightFace 템플릿과 동일): 왼쪽 눈 중심, 오른쪽 눈 중심, 코끝, 왼쪽 입꼬리, 오른쪽 입꼬리. **좌우는 이미지 기준**이며, 코드에서 x좌표로 정렬하므로 MediaPipe 인덱스의 좌우 정의와 무관하다.
+- MediaPipe 인덱스: 홍채 중심 `468`, `473` / 코끝 `1` / 입꼬리 `61`, `291`
+- 정렬: ArcFace 112x112 템플릿으로 유사 변환 (`cv2.estimateAffinePartial2D`, insightface `norm_crop`과 같은 방식)
+- 품질 프레임 기준 (초안): `|yaw| ≤ 20°`, `sharpness ≥ 20`을 통과한 프레임 중 선명도 상위 k=5장
+- sharpness는 머리카락 영향을 빼기 위해 정렬 얼굴의 눈~입 영역만 사용한다 (웹캠 실측: 어두운 실내 정면 약 44)
+
+### 3.5 입술 ROI와 입술 랜드마크
+
+- **입술 ROI**: 입 중심(61, 291 중점)을 기준으로 눈선이 수평이 되도록 회전하고, 한 변 = **눈 바깥끝(33, 263) 거리 x 0.8**인 정사각형을 **96x96 흑백**으로 저장.
+  모델 입력은 **88x88**: 학습 때는 랜덤 크롭, 평가와 인증 때는 중앙 크롭 (LRW 방식).
+- **입술 랜드마크**: MediaPipe `FACE_LANDMARKS_LIPS`의 고유 인덱스 40개, 오름차순 (`geometry.LIP_IDX`)
+  ```
+  0, 13, 14, 17, 37, 39, 40, 61, 78, 80, 81, 82, 84, 87, 88, 91, 95, 146, 178, 181,
+  185, 191, 267, 269, 270, 291, 308, 310, 311, 312, 314, 317, 318, 321, 324, 375, 402, 405, 409, 415
+  ```
+- 정규화 순서:
+  1. 원점 이동: 입 중심(61, 291 중점)을 (0, 0)으로
+  2. 회전: 두 눈 바깥끝(33, 263)을 잇는 선이 수평이 되도록
+  3. 크기: 두 눈 바깥끝 사이 거리로 나눔
+
+---
+
+## 4. ② 얼굴 인식 (`src/face/`) 제안
+
+>  아래는 출발점이며 수정 가능. 입력(`FrameResult.aligned_face`, 112x112 BGR)은 확정.
+
+```python
+def embed(aligned_faces: list[np.ndarray]) -> np.ndarray          # (N, 512)
+def enroll(user_id: str, aligned_faces: list[np.ndarray]) -> None # 평균 후 재정규화하여 DB 저장
+def verify(user_id: str, aligned_faces: list[np.ndarray]) -> FaceScore
+def identify(aligned_faces: list[np.ndarray], top_k: int = 5) -> list[tuple[str, float]]
+```
+
+| `FaceScore` 필드 | 설명 |
+|------|------|
+| `user_id` | |
+| `similarity` | 코사인 유사도 [-1, 1], 품질 프레임 평균 |
+| `min_similarity` | 발화 구간 전체에서 샘플링한 프레임 중 최솟값 |
+| `passed` | |
+
+- 등록 DB에는 **임베딩만 저장**하고 원본 이미지는 저장하지 않는다.
+- `min_similarity`: 발화 도중 다른 사람으로 바뀌는 공격을 막기 위해, 챌린지 발화 구간에서 1초에 1장씩 임베딩을 뽑아 최솟값을 기록한다.
+- 확인 필요: buffalo_l 인식 모델은 ResNet-50(`w600k_r50.onnx`), ResNet-100은 antelopev2(`glintr100.onnx`). MediaPipe 5점 정렬과 InsightFace 자체 검출 정렬의 정확도 비교.
+
+---
+
+## 5. ③ 챌린지 (`src/challenge/`) 제안
+
+>  수정 가능. 숫자 발음 표기와 "숫자 하나씩 표시"는 녹화 도구에 이미 반영되어 있으니, 바꿀 경우 김선형에게 알려 주면 녹화 도구도 함께 수정한다.
+
+```python
+def generate(n_digits: int = 3) -> Challenge
+def consume(challenge_id: str) -> Challenge   # 한 번 쓰면 재사용 불가 (재전송 공격 방지)
+```
+
+| `Challenge` 필드 | 설명 |
+|------|------|
+| `challenge_id` | uuid4, 1회용 |
+| `digits` | 예: `[3, 7, 1]` |
+| `text` | 화면 표시용 한글, 예: `"삼 칠 일"` |
+| `slot_sec` | 숫자 하나당 표시 시간 (초안 1.0) |
+| `created_at`, `expires_at` | 만료 = 생성 + 15초 |
+
+- 생성 제약: 같은 숫자 연속 금지, 혼동 쌍(예: 일/이)은 한 챌린지에 함께 넣지 않음. 혼동 쌍 목록은 `configs/challenge_vocab.yaml`에 두고 혼동행렬 분석 후 이현진이 갱신한다.
+- **표시 방식 (중요)**: 숫자를 한꺼번에 보여주지 않고 `slot_sec` 간격으로 **하나씩** 띄운다. 따라서 숫자 i의 발화 구간은 `[t0 + i*slot_sec, t0 + (i+1)*slot_sec]`로 알 수 있고, 립리딩과 숫자 단위 개인화 모두 이 구간을 그대로 자른다.
+
+---
+
+## 6. ④ 립리딩 (`src/lipreading/`) 제안
+
+> 아래 수정 가능. 입력(`Utterance` .npz의 `roi`, `prompt_onsets_sec`)은 확정.
+
+```python
+def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
+```
+
+| `LipReadResult` 필드 | 설명 |
+|------|------|
+| `pred_digits` | 구간별 argmax |
+| `probs` | (n_digits, 10) 구간별 숫자 확률 |
+| `challenge_score` | 챌린지 숫자 확률의 기하평균 (0~1) |
+| `per_digit_match` | 구간별 일치 여부 |
+| `passed` | 기준은 `configs/thresholds.yaml` |
+
+- 구간 클립 길이: 25 fps 기준 **29프레임** (LRW와 동일). 슬롯이 이보다 짧으면 양옆 프레임을 포함해 29프레임을 맞춘다.
+- 판정은 "무엇을 말했나 맞히기"보다 **"챌린지 숫자를 말했을 확률"(`challenge_score`)** 을 우선 사용한다.
+
+---
+
+## 7. ⑤ 입술 개인화 (`src/personalization/`)
+
+```python
+from src.personalization.dtw import DTWPersonalizer
+
+model = DTWPersonalizer(threshold=0.5)
+model.enroll(user_id, utts)            # 고정 문장 5회 (최소 2회)
+result = model.score(user_id, utt)     # -> PersonalScore
+model.save(path); DTWPersonalizer.load(path)
+```
+
+| `PersonalScore` 필드 | 설명 |
+|------|------|
+| `distance` | v1: 등록 템플릿들과의 DTW 거리 중 최솟값 / v2: 샴 임베딩 거리 |
+| `score` | 0~1, 높을수록 본인 (아래 정의) |
+| `passed` | `score >= threshold` |
+| `method` | `"dtw"` / `"siamese"` |
+
+- 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면 문장이 뜨기 전 준비 구간을 자르고, `valid=False` 프레임은 뺀다.
+- DTW: 프레임 간 유클리드 거리, Sakoe-Chiba 밴드 30%, 누적 거리를 (n + m)으로 나눠 길이 정규화.
+- score: 등록 발화끼리의 DTW 거리 중앙값을 `ref`(그 사람의 평소 흔들림)로 두고 `score = clip(2·ref / (ref + d), 0, 1)`. 평소 흔들림 수준이면 1, 멀어질수록 0으로 간다.
+- 평가: `python scripts/eval_personalization.py` → 사람별, 전체 EER 표 + `results/personalization/scores.csv`, `score_hist.png`. 임계값은 여기서 나온 EER 지점을 기준으로 `configs/thresholds.yaml`에 넣는다.
+- 지표 함수는 `src/common/metrics.py` (`eer`, `far_frr`)를 공용으로 쓴다.
+- 숫자 단위 템플릿(선택 기능)도 같은 클래스를 `utt_type="digit"` 발화로 재사용
+
+---
+
+## 8. ⑥ 점수 융합 (`src/fusion/`) 제안
+
+> 수정 가능. 거부 사유 코드는 데모 화면에 표시되므로 정해지면 김선형에게 알려 줄 것.
+
+```python
+def decide(face: FaceScore, lip: LipReadResult, personal: PersonalScore | None) -> Decision
+```
+
+| `Decision` 필드 | 설명 |
+|------|------|
+| `accepted` | 최종 통과 여부 |
+| `reasons` | 거부 사유 코드 목록 |
+| `scores` | `{"face": .., "face_min": .., "challenge": .., "personal": ..}` |
+| `fused_score` | 가중 결합 점수 |
+
+판정 순서 (거부 사유 코드):
+1. `FACE_TRACKING_LOST`: 유효 프레임 80% 미만
+2. `FACE_MISMATCH`: `similarity < face_thr` → 즉시 거부 (게이트)
+3. `FACE_SWITCHED`: `min_similarity < face_min_thr`
+4. `CHALLENGE_EXPIRED` / `CHALLENGE_REUSED`
+5. `CHALLENGE_MISMATCH`: `challenge_score < challenge_thr`
+6. `PERSONAL_MISMATCH`: 개인화 점수 미달 (초기에는 보조 점수, 가중합으로만 반영)
+
+### 감사로그 (SQLite `audit_log` 테이블)
+
+| 컬럼 | 타입 | 설명 |
+|------|------|------|
+| `id` | INTEGER | PK |
+| `ts` | REAL | 시각 |
+| `user_id` | TEXT | 시도한 ID |
+| `mode` | TEXT | `"1:1"` / `"1:N"` |
+| `challenge_id` | TEXT | |
+| `face_sim` | REAL | |
+| `challenge_score` | REAL | |
+| `personal_score` | REAL | |
+| `accepted` | INTEGER | 0/1 |
+| `reasons` | TEXT | 쉼표 구분 |
+
+영상과 이미지는 로그에 저장하지 않는다.
+
+---
+
+## 9. 설정 파일 (`configs/thresholds.yaml`) 제안
+
+```yaml
+face_thr: 0.40          # 유림: buffalo_l 검증셋에서 조정
+face_min_thr: 0.30
+challenge_thr: 0.50     # 현진: 숫자 모델 검증셋에서 조정
+personal_thr: 0.50      # 선형: DTW/샴 검증셋에서 조정
+fusion_weights: {face: 0.5, challenge: 0.3, personal: 0.2}
+valid_ratio_min: 0.8
+```
+
+임계값은 코드에 직접 쓰지 않고 항상 이 파일에서 읽는다.
+
+---
+
+## 10. 인증 1회 타임라인 (목표 6초 이내) 제안
+
+| 시간 | 화면 | 처리 |
+|------|------|------|
+| 0.0 ~ 1.0s | "카메라를 봐 주세요" | 품질 프레임 수집, ② 얼굴 게이트 |
+| 1.0 ~ 3.0s | 고정 개인 문장 표시 | ⑤ 개인화용 발화 녹화 |
+| 3.0 ~ 6.0s | 숫자 3개를 1초 간격으로 하나씩 표시 | ④ 립리딩용 발화 녹화, 얼굴 1초 1장 |
+| 6.0s ~ | 결과 표시 | ⑥ 융합, 감사로그 |
+
+---
+
+## 11. 미정 사항 (회의에서 결정)
+
+- [ ] 챌린지 길이: 3자리 (6초 목표) vs 4자리 (보안 강화, 약 7초)
+- [ ] 고정 개인 문장: 사용자가 정하나, 시스템이 문장 목록에서 배정하나
+- [ ] MediaPipe 5점 정렬 vs InsightFace 자체 검출 정렬 (유림 비교 실험 후 결정)
+- [ ] 품질 프레임 기준값 (yaw, sharpness), 입술 ROI 배율(0.8)
+
+## 변경 이력
+
+| 버전 | 날짜 | 내용 | 작성 |
+|------|------|------|------|
+| v0.1 | 2026-11-02 | 초안, 전처리 v0 코드와 함께 작성 | 김선형 |
+| v0.2 | 2026-11-02 | sharpness를 얼굴 중앙 영역으로 계산, 최소 기준 100 → 20 | 김선형 |
+| v0.3 | 2026-11-02 | 녹화 도구, 영상별 .json(prompt_onsets_sec) 추가 | 김선형 |
+| v0.4 | 2026-11-02 | 모방 발화 파일명 규칙, DTW 개인화 v1, EER 평가 | 김선형 |
+| v0.5 | 2026-11-06 | 장별 상태 표시 (구현된 부분 확정, 다른 모듈은 제안) | 김선형 |

@@ -1,0 +1,90 @@
+# 모듈 간 공통 자료형, 바꿀 때는 docs/interface.md 도 함께 수정
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+TARGET_FPS = 25.0
+UTT_TYPES = ("digit", "fixed", "challenge")
+
+
+@dataclass
+class FrameResult:
+    face_found: bool
+    timestamp: float
+    bbox: np.ndarray | None = None
+    landmarks: np.ndarray | None = None     # (478, 2) 픽셀 좌표
+    kps5: np.ndarray | None = None          # 왼눈, 오른눈, 코, 왼입꼬리, 오른입꼬리 (이미지 기준)
+    yaw: float | None = None
+    sharpness: float | None = None
+    aligned_face: np.ndarray | None = None  # (112, 112, 3) BGR
+    lip_roi: np.ndarray | None = None       # (96, 96) gray
+    lip_lm: np.ndarray | None = None        # (40, 2) 정규화 좌표
+
+
+@dataclass
+class Utterance:
+    roi: np.ndarray        # (T, 96, 96) uint8
+    lip_lm: np.ndarray     # (T, 40, 2) float32
+    valid: np.ndarray      # (T,) bool
+    utt_type: str
+    label: str
+    speaker_id: str
+    fps: float = TARGET_FPS
+    meta: dict = field(default_factory=dict)
+
+    @property
+    def num_frames(self) -> int:
+        return int(self.roi.shape[0])
+
+    @property
+    def valid_ratio(self) -> float:
+        return float(self.valid.mean()) if self.valid.size else 0.0
+
+    def is_usable(self, min_ratio: float = 0.8) -> bool:
+        return self.num_frames > 0 and self.valid_ratio >= min_ratio
+
+
+@dataclass
+class FaceScore:
+    user_id: str
+    similarity: float
+    min_similarity: float
+    passed: bool
+
+
+@dataclass
+class Challenge:
+    challenge_id: str
+    digits: list[int]
+    text: str
+    slot_sec: float
+    created_at: float
+    expires_at: float
+
+
+@dataclass
+class LipReadResult:
+    pred_digits: list[int]
+    probs: np.ndarray            # (n_digits, 10)
+    challenge_score: float
+    per_digit_match: list[bool]
+    passed: bool
+
+
+@dataclass
+class PersonalScore:
+    user_id: str
+    distance: float
+    score: float
+    passed: bool
+    method: str
+
+
+@dataclass
+class Decision:
+    accepted: bool
+    reasons: list[str]
+    scores: dict
+    fused_score: float | None = None

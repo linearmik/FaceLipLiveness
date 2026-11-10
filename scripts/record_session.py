@@ -1,0 +1,245 @@
+# 데이터 수집 녹화 도구: space 녹화, r 마지막 다시, s 건너뛰기, q 종료
+# 모방 녹화: --imitate S001 --fixed-text "S001의 문장" -> fixed_S001_r1.mp4
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# 어휘는 이현진 혼동행렬 분석 후 확정
+KOREAN_DIGITS = {0: "공", 1: "일", 2: "이", 3: "삼", 4: "사", 5: "오", 6: "육", 7: "칠", 8: "팔", 9: "구"}
+
+FONT_CANDIDATES = [
+    "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+    "/System/Library/Fonts/Supplemental/AppleGothic.ttf",
+    "C:/Windows/Fonts/malgun.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+]
+
+
+@dataclass
+class Item:
+    utt_type: str
+    label: str
+    prompts: list[tuple[str, float]]   # (화면 문구, 표시 시간)
+    preview: str
+    meta: dict = field(default_factory=dict)
+
+
+def load_font(size: int) -> ImageFont.ImageFont:
+    for p in FONT_CANDIDATES:
+        if Path(p).exists():
+            return ImageFont.truetype(p, size)
+    print("[warn] 한글 폰트를 찾지 못했습니다. 글자가 깨질 수 있습니다.")
+    return ImageFont.load_default()
+
+
+def draw_text(img: np.ndarray, lines: list[tuple[str, int, tuple]], font_cache: dict) -> np.ndarray:
+    pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    d = ImageDraw.Draw(pil)
+    W, H = pil.size
+    k = W / 1280  # 해상도에 맞춰 글자 크기 조정, 얼굴을 가리지 않게 위쪽에 표시
+    y = int(H * 0.04)
+    for text, size, color in lines:
+        size = max(12, int(size * k))
+        if size not in font_cache:
+            font_cache[size] = load_font(size)
+        font = font_cache[size]
+        w = d.textlength(text, font=font)
+        d.text(((W - w) / 2, y), text, font=font, fill=color, stroke_width=3, stroke_fill=(0, 0, 0))
+        y += int(size * 1.3)
+    return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
+
+
+def random_digits(n: int, rng: random.Random) -> list[int]:
+    out: list[int] = []
+    while len(out) < n:
+        d = rng.randrange(10)
+        if not out or out[-1] != d:  # 같은 숫자 연속 금지
+            out.append(d)
+    return out
+
+
+def build_items(args, rng: random.Random) -> list[Item]:
+    items: list[Item] = []
+    types = args.types.split(",")
+    if "digit" in types:
+        digit_items = [
+            Item("digit", str(d), [(KOREAN_DIGITS[d], args.slot_sec)], f"{KOREAN_DIGITS[d]} ({d})")
+            for d in range(10) for _ in range(args.digit_reps)
+        ]
+        rng.shuffle(digit_items)
+        items += digit_items
+    if "fixed" in types:
+        if not args.fixed_text:
+            sys.exit("--fixed-text 로 고정 개인 문장을 넣어 주세요.")
+        label = args.imitate or "fixed"  # 모방이면 label = 따라 한 사람 ID
+        preview = f"{args.imitate} 문장 따라 하기: {args.fixed_text}" if args.imitate else args.fixed_text
+        meta = {"text": args.fixed_text, "owner": args.imitate or args.speaker, "imitation": bool(args.imitate)}
+        items += [Item("fixed", label, [(args.fixed_text, args.fixed_sec)], preview, dict(meta))
+                  for _ in range(args.fixed_reps)]
+    if "challenge" in types:
+        for _ in range(args.challenges):
+            ds = random_digits(args.challenge_len, rng)
+            items.append(Item(
+                "challenge", "".join(map(str, ds)),
+                [(KOREAN_DIGITS[d], args.slot_sec) for d in ds],
+                "랜덤 숫자 (하나씩 나타나요)",
+                {"digits": ds, "text": " ".join(KOREAN_DIGITS[d] for d in ds)},
+            ))
+    return items
+
+
+def next_path(session_dir: Path, item: Item) -> Path:
+    stem = "fixed" if item.label == "fixed" else f"{item.utt_type}_{item.label}"
+    r = 1
+    while (session_dir / f"{stem}_r{r}.mp4").exists():
+        r += 1
+    return session_dir / f"{stem}_r{r}.mp4"
+
+
+def record_clip(cap, item: Item, lead: float, tail: float, show) -> tuple[list, list, list]:
+    schedule, t = [], lead
+    for text, dur in item.prompts:
+        schedule.append((t, t + dur, text))
+        t += dur
+    total = t + tail
+    frames, ts = [], []
+    t0 = time.perf_counter()
+    while True:
+        ok, f = cap.read()
+        now = time.perf_counter() - t0
+        if not ok or now > total:
+            break
+        frames.append(f)
+        ts.append(now)
+        text = next((s for a, b, s in schedule if a <= now < b), "")
+        show(f, text, recording=True)
+    onsets = [a - ts[0] for a, _, _ in schedule] if ts else []
+    return frames, ts, onsets
+
+
+def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args) -> float:
+    # 웹캠 실제 fps 는 표기와 다를 수 있어 타임스탬프로 계산
+    fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 else 30.0
+    h, w = frames[0].shape[:2]
+    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    for f in frames:
+        vw.write(f)
+    vw.release()
+    sidecar = {
+        "utt_type": item.utt_type, "label": item.label, "fps_measured": round(fps, 3),
+        "lead_sec": args.lead_sec, "slot_sec": args.slot_sec,
+        "prompt_onsets_sec": [round(o, 3) for o in onsets],
+        "prompt_durations_sec": [d for _, d in item.prompts],
+        "recorded_at": time.time(), **item.meta,
+    }
+    path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
+    return fps
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--speaker", required=True, help="예: S001")
+    ap.add_argument("--session", default=f"{date.today():%Y%m%d}_s1")
+    ap.add_argument("--types", default="digit,fixed,challenge")
+    ap.add_argument("--digit-reps", type=int, default=3)
+    ap.add_argument("--fixed-text", default="")
+    ap.add_argument("--fixed-reps", type=int, default=5)
+    ap.add_argument("--fixed-sec", type=float, default=3.0)
+    ap.add_argument("--imitate", default="", help="모방 녹화: 따라 할 사람 ID (예: S001)")
+    ap.add_argument("--challenges", type=int, default=10)
+    ap.add_argument("--challenge-len", type=int, default=3)
+    ap.add_argument("--slot-sec", type=float, default=1.0)
+    ap.add_argument("--lead-sec", type=float, default=0.5)
+    ap.add_argument("--tail-sec", type=float, default=0.5)
+    ap.add_argument("--light", default="normal", help="bright / normal / backlight")
+    ap.add_argument("--glasses", action="store_true")
+    ap.add_argument("--cam", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--out", default=str(ROOT / "data/raw"))
+    args = ap.parse_args()
+    if args.imitate:
+        if args.imitate == args.speaker:
+            sys.exit("--imitate 에는 다른 사람 ID를 넣어 주세요.")
+        args.types = "fixed"
+        if "--fixed-reps" not in sys.argv:
+            args.fixed_reps = 20
+
+    session_dir = Path(args.out) / args.speaker / args.session
+    session_dir.mkdir(parents=True, exist_ok=True)
+    meta_path = session_dir / "meta.json"
+    if not meta_path.exists():
+        meta_path.write_text(json.dumps({
+            "speaker_id": args.speaker, "session": args.session, "date": f"{date.today()}",
+            "light": args.light, "glasses": args.glasses, "camera_index": args.cam,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    items = build_items(args, random.Random(args.seed))
+    cap = cv2.VideoCapture(args.cam)
+    if not cap.isOpened():
+        sys.exit("웹캠을 열 수 없습니다. 카메라 권한을 확인하세요.")
+    fonts: dict = {}
+
+    def show(frame, text, recording=False, sub=None):
+        vis = cv2.flip(frame, 1)  # 화면만 거울 모드, 저장은 원본
+        lines = [(text, 120, (255, 255, 255))] if text else []
+        if sub:
+            lines += [(s, 32, (255, 230, 120)) for s in sub]
+        if lines:
+            vis = draw_text(vis, lines, fonts)
+        if recording:
+            cv2.circle(vis, (40, 40), 14, (0, 0, 255), -1)
+        cv2.imshow("record", vis)
+        return cv2.waitKey(1) & 0xFF
+
+    i, last_path = 0, None
+    while i < len(items):
+        item = items[i]
+        ok, f = cap.read()
+        if not ok:
+            break
+        key = show(f, "", sub=[f"[{i + 1}/{len(items)}] {item.utt_type}", f"다음: {item.preview}",
+                               "space 녹화 · r 다시 · s 건너뛰기 · q 종료"])
+        if key == ord("q"):
+            break
+        if key == ord("s"):
+            i += 1
+            continue
+        if key == ord("r") and last_path is not None:
+            last_path.unlink(missing_ok=True)
+            last_path.with_suffix(".json").unlink(missing_ok=True)
+            print(f"[redo] {last_path.name}")
+            i, last_path = i - 1, None
+            continue
+        if key != ord(" "):
+            continue
+        frames, ts, onsets = record_clip(cap, item, args.lead_sec, args.tail_sec, show)
+        if len(frames) < 5:
+            print("[warn] 프레임이 너무 적어 저장하지 않았습니다.")
+            continue
+        path = next_path(session_dir, item)
+        fps = save_clip(path, frames, ts, item, onsets, args)
+        print(f"[saved] {path.relative_to(Path(args.out))}  {len(frames)} frames, {fps:.1f} fps")
+        last_path = path
+        i += 1
+
+    cap.release()
+    cv2.destroyAllWindows()
+    print(f"\n저장 위치: {session_dir}")
+
+
+if __name__ == "__main__":
+    main()
