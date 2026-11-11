@@ -1,0 +1,169 @@
+# 숫자 단위 개인화 EER: 화자별 숫자마다 앞 n개로 등록, 나머지 본인 vs 같은 숫자를 말한 타인
+# 숫자 1개 단위 EER + 실제 인증처럼 랜덤 챌린지(숫자 3개) 평균 점수 EER
+from __future__ import annotations
+
+import argparse
+import csv
+import random
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from src.challenge import pick_digits  # noqa: E402
+from src.common.metrics import eer  # noqa: E402
+from src.personalization.dtw import DTWPersonalizer  # noqa: E402
+from src.preprocess import load_utterance  # noqa: E402
+
+
+def load(data: Path, min_valid: float) -> dict[str, dict[int, list]]:
+    out: dict[str, dict[int, list]] = defaultdict(lambda: defaultdict(list))
+    for p in sorted(data.rglob("digit_*.npz")):
+        u = load_utterance(p)
+        if u.is_usable(min_valid) and u.label.isdigit():
+            out[u.speaker_id][int(u.label)].append(u)
+    return out
+
+
+def bootstrap_eer(seq_rows: list[dict], owners: list[str], n: int, rng: random.Random) -> tuple[float, float]:
+    # 화자 단위로 다시 뽑아 EER 의 95% 구간 추정
+    by_owner = defaultdict(lambda: ([], []))
+    for r in seq_rows:
+        by_owner[r["owner"]][0 if r["kind"] == "genuine" else 1].append(r["score"])
+    vals = []
+    for _ in range(n):
+        g, i = [], []
+        for o in rng.choices(owners, k=len(owners)):
+            g += by_owner[o][0]
+            i += by_owner[o][1]
+        vals.append(eer(g, i)[0])
+    return float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default=str(ROOT / "data/grid/processed"))
+    ap.add_argument("--n-enroll", type=int, default=3)
+    ap.add_argument("--impostor-per-speaker", type=int, default=3, help="타인 1명당 숫자별 비교 개수")
+    ap.add_argument("--seq-len", type=int, default=3)
+    ap.add_argument("--n-seq", type=int, default=100, help="화자당 모의 챌린지 수 (본인, 타인 각각)")
+    ap.add_argument("--min-valid", type=float, default=0.8)
+    ap.add_argument("--band", type=float, default=0.3)
+    ap.add_argument("--bootstrap", type=int, default=200)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out", default=str(ROOT / "results/personalization_digits"))
+    args = ap.parse_args()
+    rng = random.Random(args.seed)
+    if args.n_enroll < 2:
+        sys.exit("--n-enroll 은 2 이상이어야 합니다.")
+
+    data = load(Path(args.data), args.min_valid)
+    if len(data) < 2:
+        sys.exit(f"화자가 2명 이상 필요합니다: {args.data}")
+
+    model = DTWPersonalizer(band=args.band)
+    tests: dict[tuple[str, int], list] = {}
+    for spk, digits in data.items():
+        for d, utts in digits.items():
+            if len(utts) > args.n_enroll:
+                model.enroll(f"{spk}:{d}", utts[:args.n_enroll])
+                tests[(spk, d)] = utts[args.n_enroll:]
+    owners = sorted({spk for spk, _ in tests})
+    if not tests:
+        sys.exit(f"숫자별 발화가 {args.n_enroll + 1}개 이상인 화자가 없습니다. --per-digit 을 늘리거나 --n-enroll 을 줄이세요.")
+    print(f"화자 {len(owners)}명, 등록된 (화자, 숫자) {len(tests)}개")
+
+    digit_rows = []
+    scores: dict[tuple, list[float]] = defaultdict(list)  # (owner, digit, attacker) -> scores
+    for (owner, d), utts in sorted(tests.items()):
+        key = f"{owner}:{d}"
+        cands = [("genuine", owner, u) for u in utts]
+        for other, digits in data.items():
+            if other != owner and d in digits:
+                pool = digits[d]
+                cands += [("impostor", other, u)
+                          for u in rng.sample(pool, min(args.impostor_per_speaker, len(pool)))]
+        for kind, attacker, u in cands:
+            s = model.score(key, u).score
+            digit_rows.append({"owner": owner, "digit": d, "kind": kind, "speaker": attacker, "score": s})
+            scores[(owner, d, attacker)].append(s)
+        if d == max(dd for (o, dd) in tests if o == owner):
+            print(f"  채점 완료 {owner}")
+
+    seq_rows = []
+    for owner in owners:
+        have = {d for (o, d) in tests if o == owner}
+        others = [o for o in owners if o != owner]
+        for _ in range(args.n_seq):
+            ds = pick_digits(args.seq_len, rng=rng)
+            if not set(ds) <= have:
+                continue
+            seq_rows.append({"owner": owner, "kind": "genuine", "speaker": owner, "digits": "".join(map(str, ds)),
+                             "score": float(np.mean([rng.choice(scores[(owner, d, owner)]) for d in ds]))})
+            att = [o for o in others if all(scores.get((owner, d, o)) for d in ds)]
+            if att:
+                a = rng.choice(att)
+                seq_rows.append({"owner": owner, "kind": "impostor", "speaker": a, "digits": "".join(map(str, ds)),
+                                 "score": float(np.mean([rng.choice(scores[(owner, d, a)]) for d in ds]))})
+
+    def pick(rows, kind, **f):
+        return [r["score"] for r in rows if r["kind"] == kind and all(r[k] == v for k, v in f.items())]
+
+    print("\n[숫자 1개 단위]")
+    print("숫자  " + " ".join(f"{d:>6}" for d in range(10)))
+    print("EER   " + " ".join(f"{eer(pick(digit_rows, 'genuine', digit=d), pick(digit_rows, 'impostor', digit=d))[0]:6.1%}"
+                              for d in range(10)))
+    e1, _ = eer(pick(digit_rows, "genuine"), pick(digit_rows, "impostor"))
+    print(f"전체  {e1:.1%}  (본인 {len(pick(digit_rows, 'genuine'))}, 타인 {len(pick(digit_rows, 'impostor'))})")
+
+    g, i = pick(seq_rows, "genuine"), pick(seq_rows, "impostor")
+    e3, t3 = eer(g, i)
+    per_owner = [eer(pick(seq_rows, "genuine", owner=o), pick(seq_rows, "impostor", owner=o))[0] for o in owners]
+    per_owner = [x for x in per_owner if np.isfinite(x)]
+    print(f"\n[랜덤 챌린지 {args.seq_len}자리, 숫자별 점수 평균]")
+    print(f"EER {e3:.1%} (임계값 score={t3:.3f}, 본인 {len(g)}, 타인 {len(i)})")
+    if args.bootstrap and len(owners) >= 3:
+        lo, hi = bootstrap_eer(seq_rows, owners, args.bootstrap, rng)
+        print(f"95% 구간 (화자 부트스트랩) {lo:.1%} ~ {hi:.1%}")
+    if per_owner:
+        print(f"화자별 EER 평균 {np.mean(per_owner):.1%}, 최소 {min(per_owner):.1%}, 최대 {max(per_owner):.1%}")
+    print("계획서 목표: 개인화 EER ≤ 10%")
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, rows in (("digit_scores.csv", digit_rows), ("challenge_scores.csv", seq_rows)):
+        if rows:
+            with open(out / name, "w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=list(rows[0]))
+                w.writeheader()
+                w.writerows(rows)
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        fig, axes = plt.subplots(1, 2, figsize=(10, 3.5))
+        bins = np.linspace(0, 1, 31)
+        for ax, (gg, ii, title) in zip(axes, [
+            (pick(digit_rows, "genuine"), pick(digit_rows, "impostor"), "single digit"),
+            (g, i, f"random challenge ({args.seq_len} digits)"),
+        ]):
+            if gg:
+                ax.hist(gg, bins=bins, alpha=0.6, density=True, label="genuine")
+            if ii:
+                ax.hist(ii, bins=bins, alpha=0.6, density=True, label="impostor (same digit)")
+            ax.set_title(title)
+            ax.set_xlabel("personalization score (DTW)")
+            ax.legend()
+        fig.tight_layout()
+        fig.savefig(out / "score_hist.png", dpi=150)
+    except ImportError:
+        pass
+    print(f"\n결과: {out}")
+
+
+if __name__ == "__main__":
+    main()

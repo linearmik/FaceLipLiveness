@@ -1,4 +1,4 @@
-# 모듈 인터페이스 규격 (v0.5)
+# 모듈 인터페이스 규격 (v0.6)
 
 > 작성: 김선형 | 코드 기준: 자료형 `src/common/types.py`, 전처리 `src/preprocess/`, 개인화 `src/personalization/`
 
@@ -241,6 +241,13 @@ model.save(path); DTWPersonalizer.load(path)
 - 지표 함수는 `src/common/metrics.py` (`eer`, `far_frr`)를 공용으로 쓴다.
 - 숫자 단위 템플릿(선택 기능)도 같은 클래스를 `utt_type="digit"` 발화로 재사용
 
+### 7.1 숫자 단위 개인화 평가 (GRID)
+
+- 사용자 키: `"<화자>:<숫자>"` (예: `"G07:3"`). 숫자마다 등록 3회로 템플릿을 만든다.
+- 데이터 준비: `python scripts/grid_prepare.py --videos <GRID 폴더>` → GRID 영상을 전처리하고 `.align`의 숫자 단어 구간(앞뒤 2프레임 여유)만 잘라 `data/grid/processed/G07/digit_3_<원본ID>.npz`로 저장. GRID 화자 ID는 `G` + 번호 (s7 → `G07`).
+- 평가: `python scripts/eval_personalization_digits.py` → 숫자 1개 단위 EER(숫자별, 전체)과 랜덤 챌린지(숫자 3개, `pick_digits` 규칙) 점수 평균 EER, 화자 부트스트랩 95% 구간. 타인 표본은 "같은 숫자를 말한 다른 화자"(흉내 내지 않은 타인).
+- 같은 평가 스크립트를 `--data data/processed`로 우리 녹화 숫자 데이터에도 쓸 수 있다.
+
 ---
 
 ## 8. ⑥ 점수 융합 (`src/fusion/`) 제안
@@ -327,3 +334,4 @@ valid_ratio_min: 0.8
 | v0.3 | 2026-11-02 | 녹화 도구, 영상별 .json(prompt_onsets_sec) 추가 | 김선형 |
 | v0.4 | 2026-11-02 | 모방 발화 파일명 규칙, DTW 개인화 v1, EER 평가 | 김선형 |
 | v0.5 | 2026-11-06 | 장별 상태 표시 (구현된 부분 확정, 다른 모듈은 제안) | 김선형 |
+| v0.6 | 2026-11-11 | 숫자 단위 개인화 평가, GRID 준비 스크립트 (7.1) | 김선형 |
