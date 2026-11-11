@@ -31,7 +31,6 @@ def digit_segments(align: list[tuple[float, float, str]]) -> list[tuple[int, flo
 
 
 def speaker_id(path: str | Path) -> str | None:
-    # .../s7/... -> "G07"
     for part in reversed(Path(path).parts):
         m = _SPEAKER_DIR.match(part)
         if m:

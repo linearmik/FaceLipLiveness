@@ -1,5 +1,4 @@
-# 숫자 단위 개인화 EER: 화자별 숫자마다 앞 n개로 등록, 나머지 본인 vs 같은 숫자를 말한 타인
-# 숫자 1개 단위 EER + 실제 인증처럼 랜덤 챌린지(숫자 3개) 평균 점수 EER
+# 숫자 단위 개인화 EER: 숫자 1개 단위 + 랜덤 챌린지(숫자 3개) 평균 점수
 from __future__ import annotations
 
 import argparse

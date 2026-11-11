@@ -39,7 +39,7 @@ def test_cut_segment_with_margin():
                   lip_lm=np.zeros((T, 40, 2), np.float32), valid=np.ones(T, bool),
                   utt_type="digit", label="", speaker_id="G07")
     seg = cut_segment(u, 41.0, 47.25, margin=2, label="2")
-    assert seg.label == "2" and seg.num_frames == 50 - 39  # floor(41)-2 ~ ceil(47.25)+2
+    assert seg.label == "2" and seg.num_frames == 50 - 39
     assert seg.roi[0, 0, 0] == 39 and seg.meta["segment_frames"] == [39, 50]
     edge = cut_segment(u, 0.0, 3.0, margin=2)
     assert edge.meta["segment_frames"] == [0, 5]

@@ -1,5 +1,4 @@
-# GRID 영상에서 숫자 단어 구간만 잘라 .npz 로 저장 (숫자 단위 개인화 평가용)
-# 입력 예: data/grid/s1/*.mpg, data/grid/align/s1/*.align (폴더 구조는 sN 폴더만 있으면 자유)
+# GRID 영상에서 숫자 단어 구간만 잘라 .npz 로 저장 (sN 폴더만 있으면 구조 자유)
 from __future__ import annotations
 
 import argparse
