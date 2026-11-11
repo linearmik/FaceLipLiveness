@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT))
 from src.challenge import pick_digits  # noqa: E402
 from src.challenge.vocab import load_vocab  # noqa: E402
 
-# 숫자 표기 + 혼동쌍은 configs/challenge_vocab.yaml 에서 관리 (이현진)
+# 숫자 표기 + 혼동쌍은 configs/challenge_vocab.yaml 에서 관리
 KOREAN_DIGITS, _ = load_vocab()
 
 FONT_CANDIDATES = [

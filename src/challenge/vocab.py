@@ -13,7 +13,7 @@ _DEFAULT_KOREAN_DIGITS = {
     0: "공", 1: "일", 2: "이", 3: "삼", 4: "사",
     5: "오", 6: "육", 7: "칠", 8: "팔", 9: "구",
 }
-_DEFAULT_CONFUSING_PAIRS = [(1, 2)]
+_DEFAULT_CONFUSING_PAIRS = [(1, 2), (1, 7), (2, 7), (6, 9)]
 
 
 def load_vocab(path: str | Path = DEFAULT_VOCAB_PATH

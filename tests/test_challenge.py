@@ -40,7 +40,9 @@ def test_generate_avoids_consecutive_and_confusing_pairs():
         c = store.generate(n_digits=4, rng=rng)
         for a, b in zip(c.digits, c.digits[1:]):
             assert a != b, "같은 숫자가 연속으로 나오면 안 됨"
-        assert not ({1, 2} <= set(c.digits)), "혼동쌍(1, 2)이 한 챌린지에 같이 들어가면 안 됨"
+        # 혼동 그룹 (일/이/칠), (육/구) 는 그룹 안에서 두 개 이상 같이 나오면 안 됨
+        assert len({1, 2, 7} & set(c.digits)) <= 1, "일/이/칠 중 두 개 이상이 같이 들어가면 안 됨"
+        assert not ({6, 9} <= set(c.digits)), "혼동쌍(6, 9)이 한 챌린지에 같이 들어가면 안 됨"
 
 
 def test_consume_returns_same_challenge_once():
@@ -70,7 +72,8 @@ def test_pick_digits_avoids_consecutive_and_confusing_pairs():
         assert len(ds) == 4
         for a, b in zip(ds, ds[1:]):
             assert a != b
-        assert not ({1, 2} <= set(ds))
+        assert len({1, 2, 7} & set(ds)) <= 1
+        assert not ({6, 9} <= set(ds))
 
 
 def test_consume_after_expiry_then_reused():
