@@ -1,0 +1,8 @@
+# ② 얼굴 인식 모델 설정 (src/face/)
+model: insightface_buffalo_l   # 인식 모델 (w600k_r50.onnx), 교체 실험 시 이름만 바꾼다
+input_size: 112
+embedding_dim: 512
+quality_frames: 5              # 등록/인증 시 품질 프레임 수 (select_quality_frames의 k)
+max_abs_yaw: 20.0
+min_sharpness: 20.0
+checkpoint_dir: models/face

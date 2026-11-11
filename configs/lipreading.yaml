@@ -1,0 +1,16 @@
+# ④ 립리딩(숫자 0~9) 모델 설정 (src/lipreading/)
+model: resnet18_tcn            # 초안, 구조 확정 시 변경
+num_classes: 10
+input_size: 88                 # 학습: 96에서 랜덤 크롭, 평가/인증: 중앙 크롭
+clip_frames: 29                # 25 fps 기준 (LRW와 동일)
+seed: 42
+train:
+  epochs: 50
+  batch_size: 32
+  lr: 0.0003
+  weight_decay: 0.0001
+split:
+  by: speaker                  # 화자 단위로 분리해 데이터 누수를 막는다
+  val_ratio: 0.15
+  test_ratio: 0.15
+checkpoint_dir: models/lipreading
