@@ -16,9 +16,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
-# 어휘는 이현진 혼동행렬 분석 후 확정
-KOREAN_DIGITS = {0: "공", 1: "일", 2: "이", 3: "삼", 4: "사", 5: "오", 6: "육", 7: "칠", 8: "팔", 9: "구"}
+from src.challenge import pick_digits  # noqa: E402
+from src.challenge.vocab import load_vocab  # noqa: E402
+
+# 숫자 표기 + 혼동쌍은 configs/challenge_vocab.yaml 에서 관리
+KOREAN_DIGITS, _ = load_vocab()
 
 FONT_CANDIDATES = [
     "/System/Library/Fonts/AppleSDGothicNeo.ttc",
@@ -63,15 +67,6 @@ def draw_text(img: np.ndarray, lines: list[tuple[str, int, tuple]], font_cache: 
     return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
 
 
-def random_digits(n: int, rng: random.Random) -> list[int]:
-    out: list[int] = []
-    while len(out) < n:
-        d = rng.randrange(10)
-        if not out or out[-1] != d:  # 같은 숫자 연속 금지
-            out.append(d)
-    return out
-
-
 def build_items(args, rng: random.Random) -> list[Item]:
     items: list[Item] = []
     types = args.types.split(",")
@@ -92,7 +87,7 @@ def build_items(args, rng: random.Random) -> list[Item]:
                   for _ in range(args.fixed_reps)]
     if "challenge" in types:
         for _ in range(args.challenges):
-            ds = random_digits(args.challenge_len, rng)
+            ds = pick_digits(args.challenge_len, rng=rng)
             items.append(Item(
                 "challenge", "".join(map(str, ds)),
                 [(KOREAN_DIGITS[d], args.slot_sec) for d in ds],
