@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +16,20 @@ from src.datasets.grid import cut_segment, digit_segments, index_files, parse_al
 from src.preprocess import process_video, save_utterance  # noqa: E402
 
 VIDEO_EXTS = {".mpg", ".mpeg", ".mp4", ".avi", ".mov"}
+
+
+@contextmanager
+def quiet_stderr():
+    # MediaPipe C++ 경고가 진행 상황을 가려서 처리 중에만 stderr 를 끔
+    sys.stderr.flush()
+    saved = os.dup(2)
+    with open(os.devnull, "w") as null:
+        os.dup2(null.fileno(), 2)
+        try:
+            yield
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
 
 
 def main() -> None:
@@ -48,7 +64,7 @@ def main() -> None:
         count: Counter = Counter()
         for f in (out_root / spk).glob("digit_*.npz"):
             count[int(f.stem.split("_")[1])] += 1
-        saved = low = 0
+        saved = low = broken = 0
         for stem in stems:
             if all(count[d] >= args.per_digit for d in range(10)):
                 break
@@ -59,10 +75,14 @@ def main() -> None:
             if not segs:
                 continue
             try:
-                full = process_video(videos[(spk, stem)], "digit", "", spk,
-                                     meta={"dataset": "GRID", "source_id": stem}, model_path=args.model)
+                with quiet_stderr():
+                    full = process_video(videos[(spk, stem)], "digit", "", spk,
+                                         meta={"dataset": "GRID", "source_id": stem}, model_path=args.model)
             except Exception as e:
                 print(f"  [fail] {spk}/{stem}: {e}")
+                continue
+            if full.num_frames < max(b for _, _, b in segs):  # GRID 일부 영상은 손상돼 짧게 읽힘
+                broken += 1
                 continue
             for d, a, b in segs:
                 seg = cut_segment(full, a, b, args.margin, label=str(d))
@@ -73,7 +93,7 @@ def main() -> None:
                 count[d] += 1
                 saved += 1
         per = " ".join(f"{d}:{count[d]}" for d in range(10))
-        print(f"{spk}: +{saved} (얼굴 추적 부족 {low})  [{per}]  {time.time() - tic:.0f}s")
+        print(f"{spk}: +{saved} (얼굴 추적 부족 {low}, 손상 영상 {broken})  [{per}]  {time.time() - tic:.0f}s", flush=True)
 
     print(f"\n저장 위치: {out_root}")
 
