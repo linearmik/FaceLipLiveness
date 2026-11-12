@@ -48,7 +48,7 @@ def main() -> None:
     ap.add_argument("--data", default=str(ROOT / "data/grid/processed"))
     ap.add_argument("--n-enroll", type=int, default=3)
     ap.add_argument("--impostor-per-speaker", type=int, default=3, help="타인 1명당 숫자별 비교 개수")
-    ap.add_argument("--seq-len", type=int, default=3)
+    ap.add_argument("--seq-len", default="3", help="예: 3 또는 1,2,3,4,5")
     ap.add_argument("--n-seq", type=int, default=100, help="화자당 모의 챌린지 수 (본인, 타인 각각)")
     ap.add_argument("--min-valid", type=float, default=0.8)
     ap.add_argument("--band", type=float, default=0.3)
@@ -93,21 +93,24 @@ def main() -> None:
         if d == max(dd for (o, dd) in tests if o == owner):
             print(f"  채점 완료 {owner}")
 
-    seq_rows = []
-    for owner in owners:
-        have = {d for (o, d) in tests if o == owner}
-        others = [o for o in owners if o != owner]
-        for _ in range(args.n_seq):
-            ds = pick_digits(args.seq_len, rng=rng)
-            if not set(ds) <= have:
-                continue
-            seq_rows.append({"owner": owner, "kind": "genuine", "speaker": owner, "digits": "".join(map(str, ds)),
+    def challenge_rows(n_digits: int) -> list[dict]:
+        rows = []
+        for owner in owners:
+            have = {d for (o, d) in tests if o == owner}
+            others = [o for o in owners if o != owner]
+            for _ in range(args.n_seq):
+                ds = pick_digits(n_digits, rng=rng)
+                if not set(ds) <= have:
+                    continue
+                tag = "".join(map(str, ds))
+                rows.append({"seq_len": n_digits, "owner": owner, "kind": "genuine", "speaker": owner, "digits": tag,
                              "score": float(np.mean([rng.choice(scores[(owner, d, owner)]) for d in ds]))})
-            att = [o for o in others if all(scores.get((owner, d, o)) for d in ds)]
-            if att:
-                a = rng.choice(att)
-                seq_rows.append({"owner": owner, "kind": "impostor", "speaker": a, "digits": "".join(map(str, ds)),
+                att = [o for o in others if all(scores.get((owner, d, o)) for d in ds)]
+                if att:
+                    a = rng.choice(att)
+                    rows.append({"seq_len": n_digits, "owner": owner, "kind": "impostor", "speaker": a, "digits": tag,
                                  "score": float(np.mean([rng.choice(scores[(owner, d, a)]) for d in ds]))})
+        return rows
 
     def pick(rows, kind, **f):
         return [r["score"] for r in rows if r["kind"] == kind and all(r[k] == v for k, v in f.items())]
@@ -119,22 +122,25 @@ def main() -> None:
     e1, _ = eer(pick(digit_rows, "genuine"), pick(digit_rows, "impostor"))
     print(f"전체  {e1:.1%}  (본인 {len(pick(digit_rows, 'genuine'))}, 타인 {len(pick(digit_rows, 'impostor'))})")
 
-    g, i = pick(seq_rows, "genuine"), pick(seq_rows, "impostor")
-    e3, t3 = eer(g, i)
-    per_owner = [eer(pick(seq_rows, "genuine", owner=o), pick(seq_rows, "impostor", owner=o))[0] for o in owners]
-    per_owner = [x for x in per_owner if np.isfinite(x)]
-    print(f"\n[랜덤 챌린지 {args.seq_len}자리, 숫자별 점수 평균]")
-    print(f"EER {e3:.1%} (임계값 score={t3:.3f}, 본인 {len(g)}, 타인 {len(i)})")
-    if args.bootstrap and len(owners) >= 3:
-        lo, hi = bootstrap_eer(seq_rows, owners, args.bootstrap, rng)
-        print(f"95% 구간 (화자 부트스트랩) {lo:.1%} ~ {hi:.1%}")
-    if per_owner:
-        print(f"화자별 EER 평균 {np.mean(per_owner):.1%}, 최소 {min(per_owner):.1%}, 최대 {max(per_owner):.1%}")
+    seq_lens = [int(x) for x in str(args.seq_len).split(",")]
+    by_len: dict[int, list[dict]] = {n: challenge_rows(n) for n in seq_lens}
+    print("\n[랜덤 챌린지 길이별, 숫자별 점수 평균]")
+    print(f"{'길이':>4} {'EER':>7} {'95% 구간':>17} {'화자별 평균':>9} {'최대':>7} {'임계값':>8}")
+    for n, rows in by_len.items():
+        e, t = eer(pick(rows, "genuine"), pick(rows, "impostor"))
+        ci = "-"
+        if args.bootstrap and len(owners) >= 3:
+            lo, hi = bootstrap_eer(rows, owners, args.bootstrap, rng)
+            ci = f"{lo:.1%} ~ {hi:.1%}"
+        po = [x for x in (eer(pick(rows, "genuine", owner=o), pick(rows, "impostor", owner=o))[0] for o in owners)
+              if np.isfinite(x)]
+        print(f"{n:>4} {e:7.1%} {ci:>17} {np.mean(po):9.1%} {max(po):7.1%} {t:8.3f}")
     print("계획서 목표: 개인화 EER ≤ 10%")
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for name, rows in (("digit_scores.csv", digit_rows), ("challenge_scores.csv", seq_rows)):
+    all_rows = [r for rows in by_len.values() for r in rows]
+    for name, rows in (("digit_scores.csv", digit_rows), ("challenge_scores.csv", all_rows)):
         if rows:
             with open(out / name, "w", newline="", encoding="utf-8") as f:
                 w = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -144,11 +150,12 @@ def main() -> None:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-        fig, axes = plt.subplots(1, 2, figsize=(10, 3.5))
-        bins = np.linspace(0, 1, 31)
+        main_len = 3 if 3 in by_len else seq_lens[0]
+        fig, axes = plt.subplots(1, 3 if len(seq_lens) > 1 else 2, figsize=(15 if len(seq_lens) > 1 else 10, 3.5))
+        bins = np.linspace(0, 1, 41)
         for ax, (gg, ii, title) in zip(axes, [
             (pick(digit_rows, "genuine"), pick(digit_rows, "impostor"), "single digit"),
-            (g, i, f"random challenge ({args.seq_len} digits)"),
+            (pick(by_len[main_len], "genuine"), pick(by_len[main_len], "impostor"), f"random challenge ({main_len} digits)"),
         ]):
             if gg:
                 ax.hist(gg, bins=bins, alpha=0.6, density=True, label="genuine")
@@ -157,12 +164,20 @@ def main() -> None:
             ax.set_title(title)
             ax.set_xlabel("personalization score (DTW)")
             ax.legend()
+        if len(seq_lens) > 1:
+            ees = [eer(pick(by_len[n], "genuine"), pick(by_len[n], "impostor"))[0] * 100 for n in seq_lens]
+            axes[2].plot(seq_lens, ees, marker="o")
+            axes[2].axhline(10, color="k", ls="--", lw=1, label="target 10%")
+            axes[2].set_xlabel("challenge length (digits)")
+            axes[2].set_ylabel("EER (%)")
+            axes[2].set_xticks(seq_lens)
+            axes[2].set_title("EER vs challenge length")
+            axes[2].legend()
         fig.tight_layout()
         fig.savefig(out / "score_hist.png", dpi=150)
     except ImportError:
         pass
     print(f"\n결과: {out}")
-
 
 if __name__ == "__main__":
     main()
