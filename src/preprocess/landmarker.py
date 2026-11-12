@@ -12,7 +12,7 @@ DEFAULT_MODEL_PATH = Path("models/face_landmarker.task")
 
 
 class FaceLandmarker:
-    # video_mode 에서는 timestamp_ms 가 계속 증가해야 하므로 영상마다 새로 만든다
+    # video_mode 는 timestamp 가 계속 증가해야 해서, 영상이 바뀌어 시간이 되돌아가면 내부에서 이어 붙임
     def __init__(self, model_path: str | Path = DEFAULT_MODEL_PATH, video_mode: bool = True):
         model_path = Path(model_path)
         if not model_path.exists():
@@ -26,6 +26,8 @@ class FaceLandmarker:
             output_facial_transformation_matrixes=True,
         )
         self._video_mode = video_mode
+        self._offset = 0
+        self._last_ts = -1
         self._landmarker = vision.FaceLandmarker.create_from_options(options)
 
     def detect(self, frame_bgr: np.ndarray, timestamp_ms: int = 0
@@ -34,7 +36,12 @@ class FaceLandmarker:
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         if self._video_mode:
-            result = self._landmarker.detect_for_video(image, int(timestamp_ms))
+            ts = int(timestamp_ms) + self._offset
+            if ts <= self._last_ts:
+                self._offset += self._last_ts - ts + 1
+                ts = self._last_ts + 1
+            self._last_ts = ts
+            result = self._landmarker.detect_for_video(image, ts)
         else:
             result = self._landmarker.detect(image)
         if not result.face_landmarks:

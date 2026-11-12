@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.datasets.grid import cut_segment, digit_segments, index_files, parse_align  # noqa: E402
 from src.preprocess import process_video, save_utterance  # noqa: E402
+from src.preprocess.landmarker import FaceLandmarker  # noqa: E402
 
 VIDEO_EXTS = {".mpg", ".mpeg", ".mp4", ".avi", ".mov"}
 
@@ -64,7 +65,11 @@ def main() -> None:
         count: Counter = Counter()
         for f in (out_root / spk).glob("digit_*.npz"):
             count[int(f.stem.split("_")[1])] += 1
-        saved = low = broken = 0
+        saved = low = broken = done = 0
+        if all(count[d] >= args.per_digit for d in range(10)):
+            stems = []
+        with quiet_stderr():
+            lmk = FaceLandmarker(args.model, video_mode=True) if stems else None
         for stem in stems:
             if all(count[d] >= args.per_digit for d in range(10)):
                 break
@@ -77,13 +82,16 @@ def main() -> None:
             try:
                 with quiet_stderr():
                     full = process_video(videos[(spk, stem)], "digit", "", spk,
-                                         meta={"dataset": "GRID", "source_id": stem}, model_path=args.model)
+                                         meta={"dataset": "GRID", "source_id": stem}, landmarker=lmk)
             except Exception as e:
                 print(f"  [fail] {spk}/{stem}: {e}")
                 continue
             if full.num_frames < max(b for _, _, b in segs):  # GRID 일부 영상은 손상돼 짧게 읽힘
                 broken += 1
                 continue
+            done += 1
+            if done % 20 == 0:
+                print(f"  {spk}: 영상 {done}개 처리, 저장 {saved}개", flush=True)
             for d, a, b in segs:
                 seg = cut_segment(full, a, b, args.margin, label=str(d))
                 if not seg.is_usable(args.min_valid):
@@ -92,6 +100,9 @@ def main() -> None:
                 save_utterance(dst_of[d], seg)
                 count[d] += 1
                 saved += 1
+        if lmk is not None:
+            with quiet_stderr():
+                lmk.close()
         per = " ".join(f"{d}:{count[d]}" for d in range(10))
         print(f"{spk}: +{saved} (얼굴 추적 부족 {low}, 손상 영상 {broken})  [{per}]  {time.time() - tic:.0f}s", flush=True)
 

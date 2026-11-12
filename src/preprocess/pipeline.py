@@ -90,7 +90,9 @@ def _target_source_indices(n_src: int, src_fps: float, target_fps: float = TARGE
 
 def process_video(path: str | Path, utt_type: str, label: str, speaker_id: str,
                   meta: dict | None = None,
-                  model_path: str | Path = DEFAULT_MODEL_PATH) -> Utterance:
+                  model_path: str | Path = DEFAULT_MODEL_PATH,
+                  landmarker: FaceLandmarker | None = None) -> Utterance:
+    # 영상을 많이 처리할 때는 landmarker 를 한 번 만들어 넘기면 빠르고 안정적
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise IOError(f"영상을 열 수 없습니다: {path}")
@@ -106,11 +108,15 @@ def process_video(path: str | Path, utt_type: str, label: str, speaker_id: str,
     picks = _target_source_indices(len(frames), src_fps)
     cache: dict[int, FrameResult] = {}
     results: list[FrameResult] = []
-    with FaceLandmarker(model_path, video_mode=True) as lmk:
+    lmk = landmarker or FaceLandmarker(model_path, video_mode=True)
+    try:
         for k, src_idx in enumerate(picks):
             if src_idx not in cache:
                 cache[src_idx] = process_frame(frames[src_idx], k / TARGET_FPS, lmk)
             results.append(cache[src_idx])
+    finally:
+        if landmarker is None:
+            lmk.close()
 
     meta = dict(meta or {})
     meta.update(source=str(path), source_fps=float(src_fps), source_frames=len(frames))
