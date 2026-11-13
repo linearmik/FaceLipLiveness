@@ -15,9 +15,9 @@ def eer(genuine, impostor) -> tuple[float, float]:
     genuine, impostor = np.asarray(genuine, float), np.asarray(impostor, float)
     if not len(genuine) or not len(impostor):
         return float("nan"), float("nan")
-    best = (np.inf, 0.0, 0.0)
-    for t in np.unique(np.concatenate([genuine, impostor, [np.inf]])):
-        far, frr = far_frr(genuine, impostor, t)
-        if abs(far - frr) < best[0]:
-            best = (abs(far - frr), (far + frr) / 2, t)
-    return float(best[1]), float(best[2])
+    ts = np.unique(np.concatenate([genuine, impostor, [np.inf]]))
+    n_g, n_i = len(genuine), len(impostor)
+    fa = n_i - np.searchsorted(np.sort(impostor), ts, side="left")  # 정수 개수로 계산해 동점 처리를 정확히
+    fr = np.searchsorted(np.sort(genuine), ts, side="left")
+    k = int(np.argmin(np.abs(fa * n_g - fr * n_i)))
+    return float((fa[k] / n_i + fr[k] / n_g) / 2), float(ts[k])

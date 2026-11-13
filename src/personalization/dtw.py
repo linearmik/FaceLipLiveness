@@ -67,7 +67,7 @@ class DTWPersonalizer:
         f = features(utt)
         d = min(dtw_distance(f, t, self.band) for t in self.templates[user_id])
         ref = max(self.ref[user_id], 1e-9)
-        s = float(np.clip(2 * ref / (ref + d), 0.0, 1.0))  # 평소 흔들림 수준이면 1, 멀어질수록 0
+        s = float(ref / (ref + d))  # 템플릿과 같으면 1, 평소 흔들림만큼 멀면 0.5, 멀어질수록 0
         return PersonalScore(user_id=user_id, distance=d, score=s,
                              passed=s >= self.threshold, method=self.method)
 
