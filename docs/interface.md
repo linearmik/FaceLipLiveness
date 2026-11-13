@@ -234,7 +234,7 @@ model.save(path); DTWPersonalizer.load(path)
 | `passed` | `score >= threshold` |
 | `method` | `"dtw"` / `"siamese"` |
 
-- 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면 문장이 뜨기 전 준비 구간을 자르고, `valid=False` 프레임은 뺀다.
+- 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면(녹화 도구 영상) 숫자가 뜨기 전 준비 구간을 자르고, 입 안쪽 벌림(13, 14번 점)이 움직이는 구간만 앞뒤 3프레임 여유를 두고 남긴다(GRID 단어 구간과 길이를 맞추기 위해). `valid=False` 프레임은 뺀다.
 - DTW: 프레임 간 유클리드 거리, Sakoe-Chiba 밴드 30%, 누적 거리를 (n + m)으로 나눠 길이 정규화.
 - score: 등록 발화끼리의 DTW 거리 중앙값을 `ref`(그 사람의 평소 흔들림)로 두고 `score = ref / (ref + d)`. 템플릿과 같으면 1, 평소 흔들림만큼 떨어지면 0.5, 멀어질수록 0. (v0.6까지는 `clip(2·ref/(ref+d), 0, 1)`이었는데, 1에서 잘리면서 본인과 타인 점수가 같은 값으로 뭉쳐 v0.7에서 바꿈)
 - 평가: `python scripts/eval_personalization.py` → 사람별, 전체 EER 표 + `results/personalization/scores.csv`, `score_hist.png`. 임계값은 여기서 나온 EER 지점을 기준으로 `configs/thresholds.yaml`에 넣는다.

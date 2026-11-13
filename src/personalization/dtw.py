@@ -19,11 +19,28 @@ def is_genuine(utt: Utterance) -> bool:
     return owner_of(utt) == utt.speaker_id
 
 
+_INNER_TOP, _INNER_BOTTOM = 1, 2  # LIP_IDX 안에서 13(윗입술 안쪽), 14(아랫입술 안쪽)의 위치
+
+
+def speaking_span(lip_lm: np.ndarray, margin: int = 3, ratio: float = 0.3) -> tuple[int, int]:
+    # 입 벌림이 (최소 + ratio * 범위)를 넘는 첫 프레임 ~ 마지막 프레임, 앞뒤 margin 여유
+    opening = lip_lm[:, _INNER_BOTTOM, 1] - lip_lm[:, _INNER_TOP, 1]
+    lo, hi = float(opening.min()), float(opening.max())
+    active = np.where(opening > lo + ratio * (hi - lo))[0]
+    if hi - lo < 1e-6 or len(active) == 0:
+        return 0, len(lip_lm)
+    return max(0, int(active[0]) - margin), min(len(lip_lm), int(active[-1]) + margin + 1)
+
+
 def features(utt: Utterance) -> np.ndarray:
     seq = utt.lip_lm.reshape(utt.num_frames, -1).astype(np.float64)
+    lm, valid = utt.lip_lm, utt.valid
     onsets = utt.meta.get("prompt_onsets_sec")
-    start = min(int(onsets[0] * utt.fps), len(seq) - 1) if onsets else 0  # 문장이 뜨기 전 준비 구간 제외
-    seq, valid = seq[start:], utt.valid[start:]
+    if onsets:  # 녹화 도구 영상: 숫자가 뜨기 전은 버리고, 입이 움직인 구간만 (GRID 는 이미 단어 구간이라 해당 없음)
+        start = min(int(onsets[0] * utt.fps), len(seq) - 1)
+        seq, lm, valid = seq[start:], lm[start:], valid[start:]
+        a, b = speaking_span(lm)
+        seq, valid = seq[a:b], valid[a:b]
     return seq[valid] if valid.any() else seq
 
 
