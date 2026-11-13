@@ -50,3 +50,13 @@ def test_personalizer_roundtrip(tmp_path):
     s = p.score("G01:3", utt(11, 9))
     assert 0.0 <= s.score <= 1.0 and s.method == "siamese"
     assert p.split["test"] == ["G02"]
+
+
+def test_kfold_covers_every_speaker_once():
+    from src.personalization.data import kfold_splits
+    spk = [f"G{i:02d}" for i in range(33)]
+    folds = kfold_splits(spk, 3, 0)
+    tested = [s for f in folds for s in f["test"]]
+    assert sorted(tested) == sorted(spk)
+    for f in folds:
+        assert not set(f["train"]) & set(f["test"]) and len(f["train"]) + len(f["test"]) == 33

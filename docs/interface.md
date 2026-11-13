@@ -256,6 +256,7 @@ model.save(path); DTWPersonalizer.load(path)
 - 화자 분리: 학습 화자 70%, 평가 화자 30%를 겹치지 않게 나누고 `models/siamese_lip.split.json`에 저장. 평가는 반드시 `--speakers test`.
 - 사용법은 DTW와 같다: `SiamesePersonalizer(model_path).enroll(...)`, `.score(...)` → `PersonalScore(method="siamese")`. 등록 발화 임베딩 평균과 코사인 유사도, score = (cos + 1) / 2.
 - 비교: `eval_personalization_digits.py --method dtw --speakers test` vs `--method siamese --speakers test` (같은 평가 화자)
+- 교차 검증: `python scripts/cv_personalization.py` → 화자를 3묶음으로 나눠 샴을 3번 학습하고, 모든 화자를 한 번씩 "처음 보는 사람"으로 DTW와 샴을 비교. 두 방법은 같은 시드로 같은 타인 표본과 챌린지를 사용. 결과는 `results/personalization_cv/` (summary.csv, eer_vs_length.png). 보고서 수치는 이 결과를 쓴다.
 
 ---
 

@@ -24,3 +24,12 @@ def split_speakers(speakers: list[str], test_ratio: float = 0.3, seed: int = 0) 
     random.Random(seed).shuffle(spk)
     n_test = max(1, round(len(spk) * test_ratio))
     return {"train": sorted(spk[n_test:]), "test": sorted(spk[:n_test])}
+
+
+def kfold_splits(speakers: list[str], k: int = 3, seed: int = 0) -> list[dict[str, list[str]]]:
+    # 화자를 k 묶음으로 나눠 돌아가며 평가 -> 모든 화자가 한 번씩 "처음 보는 사람"으로 평가됨
+    spk = sorted(speakers)
+    random.Random(seed).shuffle(spk)
+    folds = [sorted(spk[i::k]) for i in range(k)]
+    return [{"train": sorted(s for j, f in enumerate(folds) if j != i for s in f), "test": folds[i]}
+            for i in range(k)]
