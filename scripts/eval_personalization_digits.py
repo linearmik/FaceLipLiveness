@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from src.common.metrics import eer  # noqa: E402
 from src.personalization.data import load_digit_utts  # noqa: E402
 from src.personalization.dtw import DTWPersonalizer  # noqa: E402
-from src.personalization.evaluate import challenge_rows, pick, score_digits, summarize  # noqa: E402
+from src.personalization.evaluate_digits import challenge_rows, pick, score_digits, summarize  # noqa: E402
 
 
 def main() -> None:

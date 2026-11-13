@@ -1,6 +1,6 @@
 # 데이터, 모델 (개인정보 / 라이선스 때문에 절대 커밋 금지)
-data/
-models/
+/data/
+/models/
 *.mp4
 *.avi
 *.mov
@@ -26,4 +26,4 @@ __pycache__/
 .idea/
 
 # 실험 결과
-results/
+/results/

@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from src.common.metrics import eer  # noqa: E402
 from src.personalization.data import kfold_splits, load_digit_utts  # noqa: E402
 from src.personalization.dtw import DTWPersonalizer  # noqa: E402
-from src.personalization.evaluate import challenge_rows, pick, score_digits, summarize  # noqa: E402
+from src.personalization.evaluate_digits import challenge_rows, pick, score_digits, summarize  # noqa: E402
 from src.personalization.siamese import SiamesePersonalizer, save_checkpoint  # noqa: E402
 from src.personalization.train import train_encoder  # noqa: E402
 

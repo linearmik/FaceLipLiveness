@@ -69,6 +69,7 @@ class SiamesePersonalizer:
     method = "siamese"
 
     def __init__(self, model_path: str | Path, threshold: float = 0.5, device: str = "cpu"):
+        self.model_path = str(model_path)
         self.model, ckpt = load_checkpoint(model_path, device)
         self.mu, self.sd = ckpt["mu"], ckpt["sd"]
         self.split = ckpt.get("split", {})
@@ -84,6 +85,18 @@ class SiamesePersonalizer:
     def enroll(self, user_id: str, utts: list[Utterance]) -> None:
         c = self.embed(utts).mean(0)
         self.templates[user_id] = c / max(np.linalg.norm(c), 1e-9)
+
+    def save(self, path: str | Path) -> None:
+        # 등록 템플릿(사용자별 임베딩)만 저장, 가중치는 model_path 의 체크포인트를 그대로 씀
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        users = sorted(self.templates)
+        vecs = np.stack([self.templates[u] for u in users]) if users else np.zeros((0, 1), np.float32)
+        np.savez_compressed(path, users=np.array(users), vecs=vecs, model_path=self.model_path)
+
+    def load_templates(self, path: str | Path) -> None:
+        with np.load(path, allow_pickle=False) as z:
+            self.templates.update({str(u): v for u, v in zip(z["users"], z["vecs"])})
 
     def score(self, user_id: str, utt: Utterance) -> PersonalScore:
         if user_id not in self.templates:

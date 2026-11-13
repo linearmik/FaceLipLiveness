@@ -64,7 +64,7 @@ def test_kfold_covers_every_speaker_once():
 
 def test_paired_bootstrap_diff():
     import random
-    from src.personalization.evaluate import paired_bootstrap_diff
+    from src.personalization.evaluate_digits import paired_bootstrap_diff
     rng = random.Random(0)
     owners = [f"G{i:02d}" for i in range(12)]
     def rows(sep):
@@ -78,3 +78,17 @@ def test_paired_bootstrap_diff():
     assert r["diff"] > 0 and r["lo"] > 0 and r["p_not_better"] < 0.05
     same = paired_bootstrap_diff(weak, weak, owners, 100, random.Random(1))
     assert same["diff"] == 0 and same["lo"] <= 0 <= same["hi"]
+
+
+def test_siamese_follows_personalizer_protocol(tmp_path):
+    from src.personalization import Personalizer
+    model = LipEncoder()
+    mu, sd = np.zeros(160, np.float32), np.ones(160, np.float32)
+    save_checkpoint(tmp_path / "m.pt", model, mu, sd, {"in_dim": 160, "hidden": 128, "emb": 64}, {})
+    p: Personalizer = SiamesePersonalizer(tmp_path / "m.pt")
+    p.enroll("S001:3", [utt(10, i) for i in range(3)])
+    p.save(tmp_path / "templates.npz")
+    q = SiamesePersonalizer(tmp_path / "m.pt")
+    q.load_templates(tmp_path / "templates.npz")
+    u = utt(12, 7)
+    assert abs(p.score("S001:3", u).score - q.score("S001:3", u).score) < 1e-6
