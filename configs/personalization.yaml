@@ -1,0 +1,8 @@
+# ⑤ 입술 개인화 모델 설정 (src/personalization/)
+model: dtw                     # dtw | siamese (siamese는 v2에서 추가)
+dtw:
+  band: 0.3                    # Sakoe-Chiba 밴드 비율
+evaluate:
+  n_enroll: 5                  # 등록에 쓰는 본인 발화 수
+  min_valid: 0.8
+checkpoint_dir: models/personalization
