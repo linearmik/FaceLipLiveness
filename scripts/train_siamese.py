@@ -20,7 +20,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(ROOT / "data/grid/processed"))
     ap.add_argument("--out", default=str(ROOT / "models/siamese_lip.pt"))
-    ap.add_argument("--test-ratio", type=float, default=0.3)
+    ap.add_argument("--test-ratio", type=float, default=0.3, help="0 이면 전원 학습 (한국어 등 다른 데이터에 쓸 최종 모델)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--steps", type=int, default=3000)
     ap.add_argument("--speakers-per-batch", type=int, default=8)
@@ -38,7 +38,7 @@ def main() -> None:
     if len(split["train"]) < args.speakers_per_batch:
         sys.exit(f"학습 화자 {len(split['train'])}명 < --speakers-per-batch {args.speakers_per_batch}")
     print(f"학습 화자 {len(split['train'])}명, 평가 화자 {len(split['test'])}명 (평가 화자는 학습에 쓰지 않음)")
-    print(f"평가 화자: {', '.join(split['test'])}")
+    print(f"평가 화자: {', '.join(split['test']) or '없음 (전원 학습)'}")
 
     try:
         model, mu, sd, cfg = train_encoder(

@@ -60,3 +60,21 @@ def test_kfold_covers_every_speaker_once():
     assert sorted(tested) == sorted(spk)
     for f in folds:
         assert not set(f["train"]) & set(f["test"]) and len(f["train"]) + len(f["test"]) == 33
+
+
+def test_paired_bootstrap_diff():
+    import random
+    from src.personalization.evaluate import paired_bootstrap_diff
+    rng = random.Random(0)
+    owners = [f"G{i:02d}" for i in range(12)]
+    def rows(sep):
+        out = []
+        for o in owners:
+            out += [{"owner": o, "kind": "genuine", "score": 0.5 + sep + rng.random() * 0.3} for _ in range(20)]
+            out += [{"owner": o, "kind": "impostor", "score": 0.3 + rng.random() * 0.3} for _ in range(20)]
+        return out
+    weak, strong = rows(0.0), rows(0.2)
+    r = paired_bootstrap_diff(weak, strong, owners, 300, random.Random(1))
+    assert r["diff"] > 0 and r["lo"] > 0 and r["p_not_better"] < 0.05
+    same = paired_bootstrap_diff(weak, weak, owners, 100, random.Random(1))
+    assert same["diff"] == 0 and same["lo"] <= 0 <= same["hi"]

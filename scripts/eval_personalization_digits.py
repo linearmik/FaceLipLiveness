@@ -40,15 +40,15 @@ def main() -> None:
     if args.n_enroll < 2:
         sys.exit("--n-enroll 은 2 이상이어야 합니다.")
 
-    if args.method == "siamese" and args.speakers != "test":
-        print("[주의] 학습에 쓴 화자까지 평가하면 성능이 부풀려집니다. --speakers test 를 권장합니다.")
     data = load_digit_utts(args.data, args.min_valid)
+    split_path = Path(args.model).with_suffix(".split.json")
+    split = json.loads(split_path.read_text()) if split_path.exists() else None
     if args.speakers == "test":
-        split_path = Path(args.model).with_suffix(".split.json")
-        if not split_path.exists():
-            sys.exit(f"{split_path} 가 없습니다. 먼저 scripts/train_siamese.py 를 실행하세요.")
-        test = set(json.loads(split_path.read_text())["test"])
-        data = {s: v for s, v in data.items() if s in test}
+        if not split or not split["test"]:
+            sys.exit(f"{split_path} 에 평가 화자가 없습니다. --test-ratio 0.3 으로 학습한 모델이 필요합니다.")
+        data = {s: v for s, v in data.items() if s in set(split["test"])}
+    elif args.method == "siamese" and split and set(data) & set(split["train"]):
+        print("[주의] 학습에 쓴 화자가 평가에 섞여 있어 성능이 부풀려집니다. --speakers test 를 권장합니다.")
     if len(data) < 2:
         sys.exit(f"화자가 2명 이상 필요합니다: {args.data}")
 

@@ -90,3 +90,29 @@ def summarize(rows: list[dict], owners: list[str], n_bootstrap: int, rng: random
     return {"eer": e, "thr": t, "lo": lo, "hi": hi,
             "owner_mean": float(np.mean(po)) if po else float("nan"),
             "owner_max": float(max(po)) if po else float("nan")}
+
+
+def paired_bootstrap_diff(rows_a: list[dict], rows_b: list[dict], owners: list[str], n: int,
+                          rng: random.Random) -> dict:
+    # 같은 화자 묶음을 두 방법에 똑같이 다시 뽑아 EER 차이(a - b)의 95% 구간 추정
+    def split(rows):
+        by = defaultdict(lambda: ([], []))
+        for r in rows:
+            by[r["owner"]][0 if r["kind"] == "genuine" else 1].append(r["score"])
+        return by
+
+    ba, bb = split(rows_a), split(rows_b)
+    diffs = []
+    for _ in range(n):
+        sample = rng.choices(owners, k=len(owners))
+        ga, ia, gb, ib = [], [], [], []
+        for o in sample:
+            ga += ba[o][0]
+            ia += ba[o][1]
+            gb += bb[o][0]
+            ib += bb[o][1]
+        diffs.append(eer(ga, ia)[0] - eer(gb, ib)[0])
+    diffs = np.array(diffs)
+    full = eer(pick(rows_a, "genuine"), pick(rows_a, "impostor"))[0] - eer(pick(rows_b, "genuine"), pick(rows_b, "impostor"))[0]
+    return {"diff": float(full), "lo": float(np.percentile(diffs, 2.5)), "hi": float(np.percentile(diffs, 97.5)),
+            "p_not_better": float(np.mean(diffs <= 0))}

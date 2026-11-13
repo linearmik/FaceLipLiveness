@@ -257,6 +257,8 @@ model.save(path); DTWPersonalizer.load(path)
 - 사용법은 DTW와 같다: `SiamesePersonalizer(model_path).enroll(...)`, `.score(...)` → `PersonalScore(method="siamese")`. 등록 발화 임베딩 평균과 코사인 유사도, score = (cos + 1) / 2.
 - 비교: `eval_personalization_digits.py --method dtw --speakers test` vs `--method siamese --speakers test` (같은 평가 화자)
 - 교차 검증: `python scripts/cv_personalization.py` → 화자를 3묶음으로 나눠 샴을 3번 학습하고, 모든 화자를 한 번씩 "처음 보는 사람"으로 DTW와 샴을 비교. 두 방법은 같은 시드로 같은 타인 표본과 챌린지를 사용. 결과는 `results/personalization_cv/` (summary.csv, eer_vs_length.png). 보고서 수치는 이 결과를 쓴다.
+- 방법 간 차이: `python scripts/compare_methods.py` → 저장된 교차 검증 점수로 EER 차이(DTW - 샴)와 화자 단위 짝지은 부트스트랩 95% 구간. 구간이 0보다 크면 개선이 우연이 아님.
+- 다른 데이터(한국어 녹화)에 쓸 최종 모델: `train_siamese.py --test-ratio 0 --out models/siamese_lip_all.pt` (GRID 33명 전원 학습). 평가 시 화자 이름이 학습 화자와 겹칠 때만 경고.
 
 ---
 

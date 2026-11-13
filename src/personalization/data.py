@@ -21,6 +21,8 @@ def load_digit_utts(data: str | Path, min_valid: float = 0.8) -> dict[str, dict[
 def split_speakers(speakers: list[str], test_ratio: float = 0.3, seed: int = 0) -> dict[str, list[str]]:
     # 학습 화자와 평가 화자를 겹치지 않게 나눔
     spk = sorted(speakers)
+    if test_ratio <= 0:  # 최종 모델: 전원 학습 (다른 데이터셋에 적용할 때)
+        return {"train": spk, "test": []}
     random.Random(seed).shuffle(spk)
     n_test = max(1, round(len(spk) * test_ratio))
     return {"train": sorted(spk[n_test:]), "test": sorted(spk[:n_test])}
