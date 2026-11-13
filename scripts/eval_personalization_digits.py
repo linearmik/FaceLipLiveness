@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import random
 import sys
 from collections import defaultdict
@@ -15,17 +16,8 @@ sys.path.insert(0, str(ROOT))
 
 from src.challenge import pick_digits  # noqa: E402
 from src.common.metrics import eer  # noqa: E402
+from src.personalization.data import load_digit_utts  # noqa: E402
 from src.personalization.dtw import DTWPersonalizer  # noqa: E402
-from src.preprocess import load_utterance  # noqa: E402
-
-
-def load(data: Path, min_valid: float) -> dict[str, dict[int, list]]:
-    out: dict[str, dict[int, list]] = defaultdict(lambda: defaultdict(list))
-    for p in sorted(data.rglob("digit_*.npz")):
-        u = load_utterance(p)
-        if u.is_usable(min_valid) and u.label.isdigit():
-            out[u.speaker_id][int(u.label)].append(u)
-    return out
 
 
 def bootstrap_eer(seq_rows: list[dict], owners: list[str], n: int, rng: random.Random) -> tuple[float, float]:
@@ -46,6 +38,10 @@ def bootstrap_eer(seq_rows: list[dict], owners: list[str], n: int, rng: random.R
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(ROOT / "data/grid/processed"))
+    ap.add_argument("--method", default="dtw", choices=["dtw", "siamese"])
+    ap.add_argument("--model", default=str(ROOT / "models/siamese_lip.pt"))
+    ap.add_argument("--speakers", default="all", choices=["all", "test"],
+                    help="test: 샴 학습에 쓰지 않은 평가 화자만 (DTW 와 공정 비교용)")
     ap.add_argument("--n-enroll", type=int, default=3)
     ap.add_argument("--impostor-per-speaker", type=int, default=3, help="타인 1명당 숫자별 비교 개수")
     ap.add_argument("--seq-len", default="3", help="예: 3 또는 1,2,3,4,5")
@@ -54,17 +50,29 @@ def main() -> None:
     ap.add_argument("--band", type=float, default=0.3)
     ap.add_argument("--bootstrap", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--out", default=str(ROOT / "results/personalization_digits"))
+    ap.add_argument("--out", default=None, help="기본값: results/personalization_digits/<method>_<speakers>")
     args = ap.parse_args()
     rng = random.Random(args.seed)
     if args.n_enroll < 2:
         sys.exit("--n-enroll 은 2 이상이어야 합니다.")
 
-    data = load(Path(args.data), args.min_valid)
+    if args.method == "siamese" and args.speakers != "test":
+        print("[주의] 학습에 쓴 화자까지 평가하면 성능이 부풀려집니다. --speakers test 를 권장합니다.")
+    data = load_digit_utts(args.data, args.min_valid)
+    if args.speakers == "test":
+        split_path = Path(args.model).with_suffix(".split.json")
+        if not split_path.exists():
+            sys.exit(f"{split_path} 가 없습니다. 먼저 scripts/train_siamese.py 를 실행하세요.")
+        test = set(json.loads(split_path.read_text())["test"])
+        data = {s: v for s, v in data.items() if s in test}
     if len(data) < 2:
         sys.exit(f"화자가 2명 이상 필요합니다: {args.data}")
 
-    model = DTWPersonalizer(band=args.band)
+    if args.method == "siamese":
+        from src.personalization.siamese import SiamesePersonalizer
+        model = SiamesePersonalizer(args.model)
+    else:
+        model = DTWPersonalizer(band=args.band)
     tests: dict[tuple[str, int], list] = {}
     for spk, digits in data.items():
         for d, utts in digits.items():
@@ -74,7 +82,7 @@ def main() -> None:
     owners = sorted({spk for spk, _ in tests})
     if not tests:
         sys.exit(f"숫자별 발화가 {args.n_enroll + 1}개 이상인 화자가 없습니다. --per-digit 을 늘리거나 --n-enroll 을 줄이세요.")
-    print(f"화자 {len(owners)}명, 등록된 (화자, 숫자) {len(tests)}개")
+    print(f"[{args.method}] 화자 {len(owners)}명 ({args.speakers}), 등록된 (화자, 숫자) {len(tests)}개")
 
     digit_rows = []
     scores: dict[tuple, list[float]] = defaultdict(list)  # (owner, digit, attacker) -> scores
@@ -137,7 +145,7 @@ def main() -> None:
         print(f"{n:>4} {e:7.1%} {ci:>17} {np.mean(po):9.1%} {max(po):7.1%} {t:8.3f}")
     print("계획서 목표: 개인화 EER ≤ 10%")
 
-    out = Path(args.out)
+    out = Path(args.out or ROOT / f"results/personalization_digits/{args.method}_{args.speakers}")
     out.mkdir(parents=True, exist_ok=True)
     all_rows = [r for rows in by_len.values() for r in rows]
     for name, rows in (("digit_scores.csv", digit_rows), ("challenge_scores.csv", all_rows)):
@@ -162,7 +170,7 @@ def main() -> None:
             if ii:
                 ax.hist(ii, bins=bins, alpha=0.6, density=True, label="impostor (same digit)")
             ax.set_title(title)
-            ax.set_xlabel("personalization score (DTW)")
+            ax.set_xlabel(f"personalization score ({args.method})")
             ax.legend()
         if len(seq_lens) > 1:
             ees = [eer(pick(by_len[n], "genuine"), pick(by_len[n], "impostor"))[0] * 100 for n in seq_lens]
