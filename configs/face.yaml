@@ -6,3 +6,6 @@ quality_frames: 5              # 등록/인증 시 품질 프레임 수 (select_
 max_abs_yaw: 20.0
 min_sharpness: 20.0
 checkpoint_dir: models/face
+paths:
+  insightface_root: models          # buffalo_l은 models/buffalo_l/ 아래
+  face_db: data/enrolled/face_embeddings.npz

@@ -7,10 +7,14 @@ from pathlib import Path
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = PROJECT_ROOT / "configs" / "thresholds.yaml"
+CONFIG_DIR = PROJECT_ROOT / "configs"
 
 
 @lru_cache(maxsize=1)
 def load_config() -> dict:
-    with open(CONFIG_PATH, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    # 임계값(thresholds.yaml) + 얼굴 모델 설정과 경로(face.yaml)를 합쳐서 돌려준다
+    cfg: dict = {}
+    for name in ("thresholds.yaml", "face.yaml"):
+        with open(CONFIG_DIR / name, encoding="utf-8") as f:
+            cfg.update(yaml.safe_load(f) or {})
+    return cfg
