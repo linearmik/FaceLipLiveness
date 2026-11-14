@@ -46,7 +46,9 @@ def main() -> None:
 
     n_ok = n_low = n_fail = 0
     for vid in videos:
-        rel = vid.relative_to(raw_root)
+        vid = vid.resolve()
+        rel = vid.relative_to(raw_root.resolve())
+
         dst = (out_root / rel).with_suffix(".npz")
         if dst.exists() and not args.overwrite:
             continue
