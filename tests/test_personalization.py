@@ -63,3 +63,23 @@ def test_personalizer_separates_speakers(tmp_path):
     loaded = DTWPersonalizer.load(tmp_path / "t.npz")
     u = make_utt(1, "fixed", rng)
     assert abs(loaded.score("S001", u).score - model.score("S001", u).score) < 1e-9
+
+
+def test_speaking_span_trims_closed_mouth():
+    from src.personalization.dtw import speaking_span
+    lm = np.zeros((40, 40, 2), np.float32)
+    lm[:, 1, 1], lm[:, 2, 1] = -0.02, 0.02
+    lm[15:22, 2, 1] = 0.15
+    assert speaking_span(lm, margin=3) == (12, 25)
+
+
+def test_features_trim_only_recordings():
+    from src.common.types import Utterance
+    n = 50
+    lm = np.zeros((n, 40, 2), np.float32)
+    lm[:, 1, 1], lm[:, 2, 1] = -0.02, 0.02
+    lm[25:31, 2, 1] = 0.15
+    u = Utterance(np.zeros((n, 96, 96), np.uint8), lm, np.ones(n, bool), "digit", "3", "S001")
+    assert len(features(u)) == n
+    u.meta = {"prompt_onsets_sec": [0.5]}
+    assert len(features(u)) == (31 + 3) - (25 - 3)

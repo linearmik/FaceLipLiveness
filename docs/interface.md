@@ -1,4 +1,4 @@
-# 모듈 인터페이스 규격 (v0.7)
+# 모듈 인터페이스 규격 (v0.8)
 
 > 작성: 김선형 | 코드 기준: 자료형 `src/common/types.py`, 전처리 `src/preprocess/`, 개인화 `src/personalization/`
 
@@ -234,7 +234,7 @@ model.save(path); DTWPersonalizer.load(path)
 | `passed` | `score >= threshold` |
 | `method` | `"dtw"` / `"siamese"` |
 
-- 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면 문장이 뜨기 전 준비 구간을 자르고, `valid=False` 프레임은 뺀다.
+- 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면(녹화 도구 영상) 숫자가 뜨기 전 준비 구간을 자르고, 입 안쪽 벌림(13, 14번 점)이 움직이는 구간만 앞뒤 3프레임 여유를 두고 남긴다(GRID 단어 구간과 길이를 맞추기 위해). `valid=False` 프레임은 뺀다.
 - DTW: 프레임 간 유클리드 거리, Sakoe-Chiba 밴드 30%, 누적 거리를 (n + m)으로 나눠 길이 정규화.
 - score: 등록 발화끼리의 DTW 거리 중앙값을 `ref`(그 사람의 평소 흔들림)로 두고 `score = ref / (ref + d)`. 템플릿과 같으면 1, 평소 흔들림만큼 떨어지면 0.5, 멀어질수록 0. (v0.6까지는 `clip(2·ref/(ref+d), 0, 1)`이었는데, 1에서 잘리면서 본인과 타인 점수가 같은 값으로 뭉쳐 v0.7에서 바꿈)
 - 평가: `python scripts/eval_personalization.py` → 사람별, 전체 EER 표 + `results/personalization/scores.csv`, `score_hist.png`. 임계값은 여기서 나온 EER 지점을 기준으로 `configs/thresholds.yaml`에 넣는다.
@@ -247,6 +247,18 @@ model.save(path); DTWPersonalizer.load(path)
 - 데이터 준비: `python scripts/grid_prepare.py --videos <GRID 폴더>` → GRID 영상을 전처리하고 `.align`의 숫자 단어 구간(앞뒤 2프레임 여유)만 잘라 `data/grid/processed/G07/digit_3_<원본ID>.npz`로 저장. GRID 화자 ID는 `G` + 번호 (s7 → `G07`).
 - 평가: `python scripts/eval_personalization_digits.py --seq-len 1,2,3,4,5` → 숫자 1개 단위 EER(숫자별, 전체)과 랜덤 챌린지 길이별(`pick_digits` 규칙) 점수 평균 EER, 화자 부트스트랩 95% 구간, 길이별 EER 그래프. 타인 표본은 "같은 숫자를 말한 다른 화자"(흉내 내지 않은 타인).
 - 같은 평가 스크립트를 `--data data/processed`로 우리 녹화 숫자 데이터에도 쓸 수 있다.
+
+### 7.2 입술 개인화 v2: 샴 네트워크 (`src/personalization/siamese.py`)
+
+- 입력: `lip_lm` (T, 80) + 프레임 간 변화량 (T, 80) = (T, 160), 학습 화자 기준 표준화
+- 인코더: 1D CNN 3층 → 시간축 평균, 표준편차 풀링 → 64차원 L2 정규화 임베딩. 패딩 프레임은 매 층마다 0으로 막는다.
+- 학습: `python scripts/train_siamese.py` → 같은 숫자를 말한 발화끼리 batch-hard triplet loss (같은 사람 가깝게, 다른 사람 멀게). 말하는 속도, 앞뒤 프레임, 잡음 증강.
+- 화자 분리: 학습 화자 70%, 평가 화자 30%를 겹치지 않게 나누고 `models/siamese_lip.split.json`에 저장. 평가는 반드시 `--speakers test`.
+- 사용법은 DTW와 같다: `SiamesePersonalizer(model_path).enroll(...)`, `.score(...)` → `PersonalScore(method="siamese")`. 등록 발화 임베딩 평균과 코사인 유사도, score = (cos + 1) / 2.
+- 비교: `eval_personalization_digits.py --method dtw --speakers test` vs `--method siamese --speakers test` (같은 평가 화자)
+- 교차 검증: `python scripts/cv_personalization.py` → 화자를 3묶음으로 나눠 샴을 3번 학습하고, 모든 화자를 한 번씩 "처음 보는 사람"으로 DTW와 샴을 비교. 두 방법은 같은 시드로 같은 타인 표본과 챌린지를 사용. 결과는 `results/personalization_cv/` (summary.csv, eer_vs_length.png). 보고서 수치는 이 결과를 쓴다.
+- 방법 간 차이: `python scripts/compare_methods.py` → 저장된 교차 검증 점수로 EER 차이(DTW - 샴)와 화자 단위 짝지은 부트스트랩 95% 구간. 구간이 0보다 크면 개선이 우연이 아님.
+- 다른 데이터(한국어 녹화)에 쓸 최종 모델: `train_siamese.py --test-ratio 0 --out models/siamese_lip_all.pt` (GRID 33명 전원 학습). 평가 시 화자 이름이 학습 화자와 겹칠 때만 경고.
 
 ---
 
@@ -336,3 +348,4 @@ valid_ratio_min: 0.8
 | v0.5 | 2026-11-06 | 장별 상태 표시 (구현된 부분 확정, 다른 모듈은 제안) | 김선형 |
 | v0.6 | 2026-11-11 | 숫자 단위 개인화 평가, GRID 준비 스크립트 (7.1) | 김선형 |
 | v0.7 | 2026-11-12 | 개인화 score 정의 변경(1에서 자르지 않음), 챌린지 길이별 평가 | 김선형 |
+| v0.8 | 2026-11-13 | 입술 개인화 v2 샴 네트워크 (7.2) | 김선형 |

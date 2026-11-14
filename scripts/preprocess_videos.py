@@ -38,8 +38,8 @@ def main() -> None:
     ap.add_argument("--min-valid", type=float, default=0.8)
     args = ap.parse_args()
 
-    raw_root, out_root = Path(args.raw_root), Path(args.output)
-    videos = sorted(p for p in Path(args.input).rglob("*") if p.suffix.lower() in VIDEO_EXTS)
+    raw_root, out_root = Path(args.raw_root).resolve(), Path(args.output)  # 상대, 절대 경로 섞여도 되게
+    videos = sorted(p for p in Path(args.input).resolve().rglob("*") if p.suffix.lower() in VIDEO_EXTS)
     if not videos:
         print(f"영상이 없습니다: {args.input}")
         return
