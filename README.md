@@ -1,6 +1,7 @@
 # face-lipreading-liveness
 Face recognition with random lip-reading challenge for liveness &amp; anti-spoofing
 
+<<<<<<< HEAD
 ## 폴더 구조
 
 ```
@@ -17,3 +18,4 @@ scripts/        CLI 진입점 (로직 없이 src 함수 호출)
 ```
 
 의존 방향: `scripts -> 모델 패키지 -> data, preprocess -> common` (역방향 import 금지).
+=======
