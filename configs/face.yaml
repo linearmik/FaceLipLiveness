@@ -7,5 +7,5 @@ max_abs_yaw: 20.0
 min_sharpness: 20.0
 checkpoint_dir: models/face
 paths:
-  insightface_root: models          # buffalo_l은 models/buffalo_l/ 아래
+  insightface_root: models          # insightface 규칙상 buffalo_l은 models/models/buffalo_l/ 아래에 받아짐
   face_db: data/enrolled/face_embeddings.npz
