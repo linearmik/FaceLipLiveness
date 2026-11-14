@@ -17,7 +17,7 @@ EMBED_DIM = 512
 def _load_recognizer():
     cfg = load_config()
     root = (PROJECT_ROOT / cfg["paths"]["insightface_root"]).resolve()  # 실행 위치와 상관없이 프로젝트 기준
-    # buffalo_l 패키지를 root/models/buffalo_l 에서 찾는다 (없으면 insightface 가 자동으로 받음)
+    # buffalo_l 패키지를 <프로젝트>/models/buffalo_l 에서 찾는다 (download_models.py 와 같은 위치, 없으면 자동으로 받음)
     # FaceAnalysis 는 검출 모델이 반드시 있어야 해서 detection 도 함께 불러온다 (정렬은 전처리에서 이미 함)
     app = FaceAnalysis(name="buffalo_l", root=str(root),
                        allowed_modules=["detection", "recognition"],
