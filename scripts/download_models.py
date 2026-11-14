@@ -24,7 +24,7 @@ def download_buffalo_l() -> None:
     app = FaceAnalysis(
         name="buffalo_l",
         root=str(MODELS_DIR.parent),
-        allowed_modules=["recognition"],
+        allowed_modules=["detection", "recognition"],  # FaceAnalysis 는 detection 이 필수
         providers=["CPUExecutionProvider"],
     )
     app.prepare(ctx_id=-1)
