@@ -27,3 +27,6 @@ __pycache__/
 
 # 실험 결과
 /results/
+
+# 테스트용 얼굴 사진 (개인정보, 커밋 금지)
+/tests/fixtures/
