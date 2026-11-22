@@ -1,0 +1,62 @@
+# 입술 개인화 실험: 화자 ID 분류(CNN+GRU, ArcFace)로 입 모양 특징 추출기를 사전 학습 (src/speaker_id/)
+
+# ---------------------------------------------------------------- 데이터 위치 (scripts/aihub_prepare.py 가 읽음)
+data:
+  videos: data/aihub_lip/원천데이터      # .mp4 를 재귀적으로 탐색
+  labels: data/aihub_lip/라벨링데이터    # .json 을 재귀적으로 탐색 (영상과 파일명이 같아야 짝지어짐)
+  out: data/aihub_lip/processed         # npy + manifest.csv 저장 위치
+
+# ---------------------------------------------------------------- 전처리 (scripts/aihub_prepare.py 가 읽음)
+preprocess:
+  num_frames: 16               # 문장 하나에서 균등 간격으로 뽑을 프레임 수 (모든 샘플 길이 통일)
+  size: 96                     # 입술 crop 을 size x size 로 맞춤 (팀 ROI_SIZE 와 동일)
+  color: gray                  # gray: (16,96,96) 흑백 = 팀 전처리 roi 와 같은 형식 / rgb: (16,96,96,3) 비교 실험용
+  angles: [A]                  # 사용할 카메라 각도. A = 정면 (AI Hub 데이터설명서로 확인, 전체의 20%)
+  max_videos_per_speaker: 0    # 화자당 최대 영상 수 (0 = 제한 없음)
+  box_order: yxyx              # json 박스 값의 실제 순서. 키 이름은 xtl_ytl_xbr_ybr 이지만 값은 [y,x,y,x] (프레임에 그려 확인함)
+  save_mode: sentence          # sentence: 문장 1개 = npy 1개 / video: 영상 1개 = npy 1개 (대용량용)
+
+# ---------------------------------------------------------------- 팀 규칙(docs/interface.md)과의 관계 (참고용, 코드가 읽지 않음)
+team_rules:
+  grayscale: applied           # 흑백: 적용. 실제 등록/인증 입력(팀 npz 의 roi)이 흑백이라 맞춰야 모델이 동작
+  fps_25: not_applied          # 25fps: 미적용. 문장마다 16장 고정과 동시에 지킬 수 없음. 학습/사용 모두 발화 전체를 16등분하면 차이가 작음
+  crop_method: pending         # 입술 자르기: AI Hub 박스 vs 팀 랜드마크 정렬(src/preprocess). 학습 후 팀 형식 데이터 성능 보고 결정
+  dataset_name: pending        # AI Hub 립리딩 = 문서의 OLKAVS 로 보임. 팀 규칙대로면 data/olkavs/, 화자 ID = "O" + 원본 ID. 팀과 결정
+
+# ---------------------------------------------------------------- 모델 (작성 예정: src/speaker_id/model.py)
+model:
+  name: cnn_gru                # 기준 모델: 프레임마다 CNN -> 16장 흐름을 GRU -> 임베딩
+  input_size: 88               # 학습: 96 에서 랜덤 크롭, 평가/사용: 중앙 크롭 (configs/lipreading.yaml 과 같은 방식)
+  cnn_channels: [32, 64, 128]  # 프레임 CNN 층별 채널 수 (작게 시작, 부족하면 키움)
+  gru_hidden: 256
+  gru_layers: 1
+  bidirectional: true
+  embedding_dim: 128           # 등록/인증에서 비교할 입 모양 특징 벡터 길이 (L2 정규화)
+  dropout: 0.2
+
+# ---------------------------------------------------------------- 학습 (작성 예정: src/speaker_id/train.py)
+loss:
+  name: arcface                # 분류로 학습하되 같은 사람은 더 가깝게, 다른 사람은 더 멀게 (팀 얼굴 모델과 같은 계열)
+  scale: 30.0                  # s: 코사인 값을 키우는 배수
+  margin: 0.3                  # m: 정답 클래스에 주는 각도 여유 (데이터가 적을 때 너무 크면 학습이 안 됨)
+train:
+  epochs: 30
+  batch_size: 64
+  lr: 0.001
+  weight_decay: 0.0001
+  num_workers: 4               # 데이터 로딩 프로세스 수 (Windows 에서 문제 생기면 0)
+  device: auto                 # auto: GPU 있으면 cuda, 없으면 cpu
+seed: 42
+split:
+  by: speaker                  # 화자 단위로 나눠야 "처음 보는 사람" 평가가 됨 (데이터 누수 방지)
+  val_ratio: 0.1               # 학습 중 성능 확인용 화자
+  test_ratio: 0.1              # 최종 EER 평가용 화자 (학습에 절대 사용 안 함)
+checkpoint_dir: models/speaker_id
+
+# ---------------------------------------------------------------- 평가 / 등록·인증 (작성 예정)
+evaluate:
+  n_enroll: 5                  # 등록에 쓰는 본인 발화 수 (configs/personalization.yaml 과 동일)
+  min_valid: 0.8               # 팀 npz(roi) 로 평가할 때 유효 프레임 최소 비율
+  compare_with: [dtw, siamese] # 기준선: 기존 ⑤ 개인화 방법보다 EER 이 낮아야 의미 있음
+personal_thr: 0.50             # 통과 기준 점수 (임시값). 팀 공용 값은 configs/thresholds.yaml 이지만 이 브랜치에서는 수정하지 않고 여기 둔다.
+                               # EER 지점으로 정한 뒤 개인화 담당(김선형)과 상의해서 thresholds.yaml 반영
