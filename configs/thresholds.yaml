@@ -1,6 +1,6 @@
 # 임계값은 코드에 직접 쓰지 않고 이 파일에서 읽는다. (경로는 각 모듈 설정 파일, 예: face.yaml)
 face_thr: 0.40          # buffalo_l 검증셋에서 조정
-face_min_thr: 0.30
+face_min_thr: 0.35
 challenge_thr: 0.50
 personal_thr: 0.50
 fusion_weights: {face: 0.5, challenge: 0.3, personal: 0.2}
