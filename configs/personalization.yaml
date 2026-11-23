@@ -8,6 +8,9 @@ siamese:
   template: nearest            # mean | nearest
 ensemble:
   calib: models/ensemble_calib.json
+segment:                       # 챌린지 영상을 숫자별로 자르기 (S001 챌린지 10개로 정함)
+  delay_sec: 0.4               # 숫자가 뜬 뒤 입이 움직이기 시작하는 데 약 0.5초
+  tail_sec: 1.0                # 마지막 숫자는 표시 시간 + 이만큼 (영상 끝에서 잘림)
 update:                        # 템플릿 갱신: 인증 성공 + 점수가 임계값보다 여유 있게 높을 때만 추가
   enabled: true
   max_templates: 10            # 숫자당 최대 템플릿 수 (처음 등록분은 항상 유지)

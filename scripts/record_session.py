@@ -159,7 +159,7 @@ def main() -> None:
     ap.add_argument("--challenge-len", type=int, default=3)
     ap.add_argument("--slot-sec", type=float, default=1.0)
     ap.add_argument("--lead-sec", type=float, default=0.5)
-    ap.add_argument("--tail-sec", type=float, default=0.5)
+    ap.add_argument("--tail-sec", type=float, default=1.0, help="마지막 문구 뒤 녹화 시간 (반응이 늦어 0.5초면 마지막 숫자가 잘림)")
     ap.add_argument("--light", default="normal", help="bright / normal / backlight")
     ap.add_argument("--glasses", action="store_true")
     ap.add_argument("--cam", type=int, default=0)

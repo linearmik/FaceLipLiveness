@@ -77,17 +77,17 @@ def main() -> None:
     src.add_argument("--video", help="녹화 도구로 찍은 challenge_*.mp4 (옆에 .json 필요)")
     src.add_argument("--webcam", action="store_true")
     ap.add_argument("--no-update", action="store_true", help="템플릿 갱신 안 함 (평가할 때)")
-    ap.add_argument("--delay", type=float, default=0.0, help="숫자 표시 후 말하기까지 반응 지연(초)")
+    ap.add_argument("--delay", type=float, default=None, help="숫자 표시 후 반응 지연(초), 기본값은 configs/personalization.yaml")
     ap.add_argument("--cam", type=int, default=0)
     ap.add_argument("--challenge-len", type=int, default=3)
     ap.add_argument("--slot-sec", type=float, default=1.0)
     ap.add_argument("--lead-sec", type=float, default=0.5)
-    ap.add_argument("--tail-sec", type=float, default=0.5)
+    ap.add_argument("--tail-sec", type=float, default=1.0, help="마지막 숫자 뒤 녹화 시간 (짧으면 마지막 숫자가 잘림)")
     args = ap.parse_args()
 
     utt, frames, ch, onsets, durations, err = (from_video(Path(args.video), args.user) if args.video
                                                else from_webcam(args, args.user))
-    auth = Authenticator(delay_sec=args.delay, tail_sec=args.tail_sec)
+    auth = Authenticator(delay_sec=args.delay)
     d, updated = auth.authenticate(args.user, utt, frames, ch, onsets, durations, err, update=not args.no_update)
     s = d.scores
     fmt = lambda v: "-" if v is None else f"{v:.3f}"

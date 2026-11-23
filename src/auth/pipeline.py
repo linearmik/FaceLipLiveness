@@ -43,7 +43,7 @@ def face_samples(frames: list[FrameResult], face_cfg: dict, fps: float = 25.0) -
 class Authenticator:
     def __init__(self, personalizer=None, templates_path: str | Path = ROOT / "data/enrolled/lip.npz",
                  audit_path: str | Path = ROOT / "data/enrolled/audit.sqlite",
-                 delay_sec: float = 0.0, tail_sec: float = 0.5):
+                 delay_sec: float | None = None, tail_sec: float | None = None):
         cfg = load_config("personalization")
         self.thr = load_thresholds()
         self.face_cfg = load_config("face")
@@ -51,7 +51,9 @@ class Authenticator:
         self.lip = personalizer or load_default_personalizer()
         self.templates_path = Path(templates_path)
         self.audit_path = Path(audit_path)
-        self.delay_sec, self.tail_sec = delay_sec, tail_sec
+        seg = cfg.get("segment", {})
+        self.delay_sec = seg.get("delay_sec", 0.4) if delay_sec is None else delay_sec
+        self.tail_sec = seg.get("tail_sec", 1.0) if tail_sec is None else tail_sec
         try:
             self.lip.load_templates(self.templates_path)
         except FileNotFoundError:
