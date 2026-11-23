@@ -13,7 +13,6 @@ from src.personalization.dtw import features as dtw_features
 
 
 def seq_features(utt: Utterance) -> np.ndarray:
-    # 좌표 (T, 80) + 프레임 간 변화량 (T, 80)
     x = dtw_features(utt).astype(np.float32)
     d = np.diff(x, axis=0, prepend=x[:1])
     return np.concatenate([x, d], axis=1)
@@ -36,7 +35,7 @@ class LipEncoder(nn.Module):
             h = block(h.transpose(1, 2)).transpose(1, 2) * m  # 패딩 프레임이 실제 프레임에 섞이지 않게
         n = m.sum(1).clamp(min=1.0)
         mean = (h * m).sum(1) / n
-        std = (((h - mean.unsqueeze(1)) ** 2 * m).sum(1) / n).clamp(min=1e-6).sqrt()  # 시간축 평균, 표준편차 풀링
+        std = (((h - mean.unsqueeze(1)) ** 2 * m).sum(1) / n).clamp(min=1e-6).sqrt()
         return F.normalize(self.proj(torch.cat([mean, std], dim=-1)), dim=-1)
 
 
@@ -84,7 +83,7 @@ class SiamesePersonalizer:
         self.threshold = threshold
         self.device = device
         self.template = template
-        self.templates: dict[str, np.ndarray] = {}  # 사용자 -> (k, emb), mean 이면 k=1
+        self.templates: dict[str, np.ndarray] = {}
 
     @torch.no_grad()
     def embed(self, utts: list[Utterance]) -> np.ndarray:
@@ -99,7 +98,7 @@ class SiamesePersonalizer:
         self.templates[user_id] = e
 
     def save(self, path: str | Path) -> None:
-        # 등록 템플릿(사용자별 임베딩)만 저장, 가중치는 model_path 의 체크포인트를 그대로 씀
+        # 가중치는 저장하지 않음 (model_path 체크포인트를 그대로 씀)
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         users = sorted(self.templates)
@@ -120,7 +119,7 @@ class SiamesePersonalizer:
     def score(self, user_id: str, utt: Utterance) -> PersonalScore:
         if user_id not in self.templates:
             raise KeyError(f"등록되지 않은 사용자: {user_id}")
-        cos = float((self.templates[user_id] @ self.embed([utt])[0]).max())  # nearest: 가장 비슷한 등록 발화
-        s = (cos + 1.0) / 2.0  # 코사인 유사도 [-1, 1] -> [0, 1]
+        cos = float((self.templates[user_id] @ self.embed([utt])[0]).max())
+        s = (cos + 1.0) / 2.0
         return PersonalScore(user_id=user_id, distance=1.0 - cos, score=s,
                              passed=s >= self.threshold, method=self.method)

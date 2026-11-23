@@ -11,7 +11,7 @@ from src.personalization.siamese import LipEncoder, collate, seq_features
 
 
 def geo_augment(coords: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    # 날마다 달라지는 입 모양 흉내: 입 벌림 크기, 입 폭, 약간의 기울기 (T, 80) -> (T, 80)
+    # 날마다 달라지는 입 벌림 크기, 입 폭, 기울기를 흉내
     pts = coords.reshape(len(coords), -1, 2)
     base = pts.mean(0)
     move = (pts - base) * [rng.uniform(0.85, 1.15), rng.uniform(0.75, 1.25)]
@@ -29,7 +29,7 @@ def augment(x: np.ndarray, rng: np.random.Generator, sd: np.ndarray, geo: bool =
     if T > 6:
         a, b = rng.integers(0, 3), rng.integers(0, 3)
         x = x[a:T - b]
-    f = rng.uniform(0.8, 1.25)  # 말하는 속도 변화
+    f = rng.uniform(0.8, 1.25)
     n = max(3, int(round(len(x) * f)))
     src = np.linspace(0, len(x) - 1, n)
     x = np.stack([np.interp(src, np.arange(len(x)), x[:, j]) for j in range(x.shape[1])], axis=1)

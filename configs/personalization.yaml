@@ -1,8 +1,13 @@
-# ⑤ 입술 개인화 모델 설정 (src/personalization/)
-model: dtw                     # dtw | siamese (siamese는 v2에서 추가)
+# ⑤ 입술 개인화 모델 설정 (src/personalization/), 임계값은 thresholds.yaml 의 personal_thr
+model: ensemble                # dtw | siamese | ensemble
 dtw:
-  band: 0.3                    # Sakoe-Chiba 밴드 비율
+  band: 0.3
+siamese:
+  model: models/siamese_lip_all_geo.pt
+  template: nearest            # mean | nearest
+ensemble:
+  calib: models/ensemble_calib.json
 evaluate:
-  n_enroll: 5                  # 등록에 쓰는 본인 발화 수
+  n_enroll: 5
   min_valid: 0.8
 checkpoint_dir: models/personalization

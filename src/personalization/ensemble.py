@@ -1,4 +1,4 @@
-# 입술 개인화 앙상블: DTW 점수와 샴 점수를 같은 눈금으로 맞춘 뒤 가중 평균 (src/fusion 의 얼굴/챌린지/개인화 융합과는 별개)
+# 입술 개인화 앙상블: DTW, 샴 점수를 타인 평균 0, 본인 평균 1 로 맞춘 뒤 가중 평균
 from __future__ import annotations
 
 import json
@@ -12,7 +12,6 @@ METHODS = ("dtw", "siamese")
 
 
 def calibrate(rows: list[dict]) -> dict:
-    # 숫자 단위 점수 행들에서 타인 평균, 본인 평균 -> 이 두 값이 0, 1 이 되게 맞춤
     g = [r["score"] for r in rows if r["kind"] == "genuine"]
     i = [r["score"] for r in rows if r["kind"] == "impostor"]
     if not g or not i:
@@ -24,11 +23,11 @@ def combine(s_dtw: float, s_siam: float, calib: dict, weight: float = 0.5) -> fl
     n = [(s - calib[m]["imp"]) / max(calib[m]["gen"] - calib[m]["imp"], 1e-9)
          for m, s in zip(METHODS, (s_dtw, s_siam))]
     f = weight * n[0] + (1 - weight) * n[1]
-    return float(1.0 / (1.0 + np.exp(-6.0 * (f - 0.5))))  # 타인 평균 0.05, 중간 0.5, 본인 평균 0.95
+    return float(1.0 / (1.0 + np.exp(-6.0 * (f - 0.5))))
 
 
 def fuse_rows(dtw_rows: list[dict], siam_rows: list[dict], calib: dict, weight: float = 0.5) -> list[dict]:
-    # 같은 시드로 채점한 두 방법의 행은 순서가 같음 (같은 발화끼리 짝)
+    # 두 방법을 같은 시드로 채점해야 행이 같은 발화끼리 짝지어짐
     keys = ("owner", "digit", "kind", "speaker")
     if len(dtw_rows) != len(siam_rows):
         raise ValueError("두 방법의 행 수가 다릅니다. 같은 시드로 채점해야 합니다.")
@@ -61,6 +60,18 @@ class EnsemblePersonalizer:
     def enroll(self, user_id: str, utts: list[Utterance]) -> None:
         self.dtw.enroll(user_id, utts)
         self.siamese.enroll(user_id, utts)
+
+    def save(self, path: str | Path) -> None:
+        path = Path(path)
+        self.dtw.save(path.with_name(f"{path.stem}_dtw.npz"))
+        self.siamese.save(path.with_name(f"{path.stem}_siamese.npz"))
+
+    def load_templates(self, path: str | Path) -> None:
+        path = Path(path)
+        loaded = type(self.dtw).load(path.with_name(f"{path.stem}_dtw.npz"))
+        self.dtw.templates.update(loaded.templates)
+        self.dtw.ref.update(loaded.ref)
+        self.siamese.load_templates(path.with_name(f"{path.stem}_siamese.npz"))
 
     def score(self, user_id: str, utt: Utterance) -> PersonalScore:
         a, b = self.dtw.score(user_id, utt), self.siamese.score(user_id, utt)

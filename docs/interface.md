@@ -268,6 +268,7 @@ model.save(path); DTWPersonalizer.load(path)
 - 모양 증강: `train_siamese.py --geo-aug`, `cv_personalization.py --geo-aug`. 학습 때 입 움직임 크기(세로 0.75~1.25배, 가로 0.85~1.15배), 기본 입 모양 크기(0.95~1.05배), 기울기(±4.6도)를 무작위로 바꾼다. 23일 영상의 입 폭 +4%, 입 벌림 -14% 같은 날마다의 변화를 흉내 낸다. 체크포인트 `meta`에 `geo_aug` 기록.
 - 앙상블 (`src/personalization/ensemble.py`, `method="ensemble"`): DTW와 샴 점수를 각각 "타인 평균 = 0, 본인 평균 = 1"로 맞춘 뒤 가중 평균(기본 DTW 0.5), 시그모이드로 0~1에 놓는다(타인 평균 0.05, 본인 평균 0.95). `src/fusion/`의 얼굴, 챌린지, 개인화 융합과는 별개로, 개인화 점수 하나를 만드는 단계다.
   - 보정값: `cv_personalization.py`가 fold마다 다른 fold 점수로만 보정해 앙상블을 평가하고(평가 화자 정보가 새지 않게), 전체 점수로 만든 보정값을 `results/personalization_cv/ensemble_calib.json`에 저장한다. 한국어 평가는 이 파일을 쓴다(`--calib`).
+- 기본 개인화 모델: `from src.personalization import load_default_personalizer` → `configs/personalization.yaml`의 `model`(현재 `ensemble`, 증강 샴 `models/siamese_lip_all_geo.pt` + 가장 가까운 템플릿 + 보정값 `models/ensemble_calib.json`)로 만들고, 임계값은 `thresholds.yaml`의 `personal_thr`. 등록 템플릿 저장은 `.save("data/enrolled/lip.npz")` → `lip_dtw.npz`, `lip_siamese.npz` 두 파일, 불러오기는 `.load_templates(같은 경로)`.
 - 다른 날 평가: `python scripts/eval_cross_session.py --speaker S001 --sessions 20261113_s1,20261123_s1` → 등록 조건 ①첫날만 ②다른 날만 ③섞어서 3개 ④섞어서 6개 × 테스트 날짜별 3자리 EER, 본인 평균, 본인 거부율(타인 통과 5% 기준). 방법은 dtw, siamese, siamese_nearest, ensemble.
 
 ---

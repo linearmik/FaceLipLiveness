@@ -148,3 +148,19 @@ def test_ensemble_calibration_and_alignment():
     assert f[0]["score"] > f[1]["score"] and f[0]["method"] == "ensemble"
     with pytest.raises(ValueError):
         fuse_rows(d, s[::-1], calib)
+
+
+def test_ensemble_save_load_and_default(tmp_path, monkeypatch):
+    from src.personalization import DTWPersonalizer, load_default_personalizer
+    from src.personalization.ensemble import EnsemblePersonalizer
+    ck = _ckpt(tmp_path)
+    calib = {"dtw": {"imp": 0.3, "gen": 0.6}, "siamese": {"imp": 0.5, "gen": 0.9}}
+    mk = lambda: EnsemblePersonalizer(DTWPersonalizer(), SiamesePersonalizer(ck, template="nearest"), calib)
+    p = mk()
+    p.enroll("S001:3", [utt(10, i) for i in range(3)])
+    p.save(tmp_path / "lip.npz")
+    q = mk()
+    q.load_templates(tmp_path / "lip.npz")
+    u = utt(12, 7)
+    assert abs(p.score("S001:3", u).score - q.score("S001:3", u).score) < 1e-9
+    assert isinstance(load_default_personalizer("dtw"), DTWPersonalizer)
