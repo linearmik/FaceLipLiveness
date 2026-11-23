@@ -2,11 +2,17 @@
 model: ensemble                # dtw | siamese | ensemble
 dtw:
   band: 0.3
+  feat: pos                    # pos | posvel (좌표 + 변화량, 샴 체크포인트로 표준화)
 siamese:
   model: models/siamese_lip_all_geo.pt
   template: nearest            # mean | nearest
 ensemble:
   calib: models/ensemble_calib.json
+update:                        # 템플릿 갱신: 인증 성공 + 점수가 임계값보다 여유 있게 높을 때만 추가
+  enabled: true
+  max_templates: 10            # 숫자당 최대 템플릿 수 (처음 등록분은 항상 유지)
+  face_margin: 0.10            # 얼굴 유사도 >= face_thr + 이 값
+  personal_margin: 0.10        # 개인화 점수 >= personal_thr + 이 값
 evaluate:
   n_enroll: 5
   min_valid: 0.8

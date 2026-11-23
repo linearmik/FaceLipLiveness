@@ -12,7 +12,13 @@ def load_default_personalizer(method: str | None = None, threshold: float | None
     cfg = load_config("personalization")
     method = method or cfg.get("model", "dtw")
     thr = load_thresholds().personal_thr if threshold is None else threshold
-    dtw = DTWPersonalizer(threshold=thr, band=cfg["dtw"]["band"])
+    feat = cfg["dtw"].get("feat", "pos")
+    mu = sd = None
+    if feat == "posvel":
+        from src.personalization.siamese import load_checkpoint
+        _, ckpt = load_checkpoint(ROOT / cfg["siamese"]["model"])
+        mu, sd = ckpt["mu"], ckpt["sd"]
+    dtw = DTWPersonalizer(threshold=thr, band=cfg["dtw"]["band"], feat=feat, mu=mu, sd=sd)
     if method == "dtw":
         return dtw
     from src.personalization.siamese import SiamesePersonalizer

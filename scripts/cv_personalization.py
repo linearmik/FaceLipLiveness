@@ -42,6 +42,8 @@ def main() -> None:
     ap.add_argument("--out", default=str(ROOT / "results/personalization_cv"))
     ap.add_argument("--geo-aug", action="store_true", help="입 벌림, 입 폭, 기울기 증강 (다른 날 변화 대비)")
     ap.add_argument("--template", default="mean", choices=["mean", "nearest"])
+    ap.add_argument("--dtw-feat", default="pos", choices=["pos", "posvel"],
+                    help="posvel: 좌표 + 변화량, fold 학습 화자 기준 표준화")
     ap.add_argument("--ensemble-weight", type=float, default=0.5, help="앙상블에서 DTW 비중")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
@@ -69,7 +71,7 @@ def main() -> None:
         fold = {}
         for method in ("dtw", "siamese"):
             scorer = (SiamesePersonalizer(ckpt, template=args.template) if method == "siamese"
-                      else DTWPersonalizer())
+                      else DTWPersonalizer(feat=args.dtw_feat, mu=mu, sd=sd))
             rng = random.Random(args.seed * 1000 + i)  # 세 방법이 같은 타인 표본, 같은 챌린지로 평가되게 같은 시드
             tests, owners, rows, _ = score_digits(scorer, test_data, args.n_enroll,
                                                   args.impostor_per_speaker, rng, log=None)
@@ -131,6 +133,7 @@ def main() -> None:
     save_calib(out / "ensemble_calib.json", {m: calibrate(digit_rows[m]) for m in ("dtw", "siamese")},
                args.ensemble_weight)
     (out / "config.json").write_text(json.dumps({"geo_aug": args.geo_aug, "template": args.template,
+                                                 "dtw_feat": args.dtw_feat,
                                                  "ensemble_weight": args.ensemble_weight}, indent=2))
     for name, rows in (("summary.csv", summary),
                        ("digit_scores.csv", [r for m in METHODS for r in digit_rows[m]]),

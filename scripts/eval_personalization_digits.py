@@ -27,6 +27,7 @@ def main() -> None:
     ap.add_argument("--template", default="mean", choices=["mean", "nearest"], help="샴 등록 템플릿")
     ap.add_argument("--calib", default=str(ROOT / "results/personalization_cv/ensemble_calib.json"),
                     help="앙상블 보정값 (cv_personalization.py 가 저장)")
+    ap.add_argument("--dtw-feat", default="pos", choices=["pos", "posvel"], help="posvel 은 --model 의 mu, sd 사용")
     ap.add_argument("--speakers", default="all", choices=["all", "test"],
                     help="test: 샴 학습에 쓰지 않은 평가 화자만 (DTW 와 공정 비교용)")
     ap.add_argument("--n-enroll", type=int, default=3)
@@ -55,8 +56,13 @@ def main() -> None:
     if len(data) < 2:
         sys.exit(f"화자가 2명 이상 필요합니다: {args.data}")
 
+    mu = sd = None
+    if args.dtw_feat == "posvel":
+        from src.personalization.siamese import load_checkpoint
+        _, ck = load_checkpoint(args.model)
+        mu, sd = ck["mu"], ck["sd"]
     if args.method == "dtw":
-        model = DTWPersonalizer(band=args.band)
+        model = DTWPersonalizer(band=args.band, feat=args.dtw_feat, mu=mu, sd=sd)
     else:
         from src.personalization.siamese import SiamesePersonalizer
         model = SiamesePersonalizer(args.model, template=args.template)
@@ -65,7 +71,8 @@ def main() -> None:
             if not Path(args.calib).exists():
                 sys.exit(f"{args.calib} 가 없습니다. 먼저 scripts/cv_personalization.py 를 실행하세요.")
             calib, w = load_calib(args.calib)
-            model = EnsemblePersonalizer(DTWPersonalizer(band=args.band), model, calib, w)
+            model = EnsemblePersonalizer(DTWPersonalizer(band=args.band, feat=args.dtw_feat, mu=mu, sd=sd),
+                                         model, calib, w)
     tests, owners, digit_rows, scores = score_digits(model, data, args.n_enroll, args.impostor_per_speaker, rng)
     if not tests:
         sys.exit(f"숫자별 발화가 {args.n_enroll + 1}개 이상인 화자가 없습니다. --per-digit 을 늘리거나 --n-enroll 을 줄이세요.")
@@ -89,6 +96,7 @@ def main() -> None:
     print("계획서 목표: 개인화 EER ≤ 10%")
 
     tag = args.method + ("_nearest" if args.method != "dtw" and args.template == "nearest" else "")
+    tag += "_posvel" if args.dtw_feat == "posvel" and args.method != "siamese" else ""
     out = Path(args.out or ROOT / f"results/personalization_digits/{tag}_{args.speakers}")
     out.mkdir(parents=True, exist_ok=True)
     all_rows = [r for rows in by_len.values() for r in rows]

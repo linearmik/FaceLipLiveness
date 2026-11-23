@@ -164,3 +164,21 @@ def test_ensemble_save_load_and_default(tmp_path, monkeypatch):
     u = utt(12, 7)
     assert abs(p.score("S001:3", u).score - q.score("S001:3", u).score) < 1e-9
     assert isinstance(load_default_personalizer("dtw"), DTWPersonalizer)
+
+
+def test_siamese_template_update_cap(tmp_path):
+    ck = _ckpt(tmp_path)
+    p = SiamesePersonalizer(ck, template="nearest")
+    p.enroll("A:1", [utt(10, i) for i in range(3)])
+    base = p.templates["A:1"].copy()
+    for k in range(4):
+        p.add_templates("A:1", [utt(10, 20 + k)], max_templates=5)
+    assert p.templates["A:1"].shape == (5, 64) and np.allclose(p.templates["A:1"][:3], base)
+    p.save(tmp_path / "t.npz")
+    q = SiamesePersonalizer(ck)
+    q.load_templates(tmp_path / "t.npz")
+    assert q.n_base["A:1"] == 3 and q.templates["A:1"].shape == (5, 64)
+    with pytest.raises(ValueError):
+        m = SiamesePersonalizer(ck)
+        m.enroll("A:1", [utt(10, 1), utt(10, 2)])
+        m.add_templates("A:1", [utt(10, 3)])

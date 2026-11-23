@@ -3,6 +3,7 @@ from src.preprocess.pipeline import (
     frames_to_utterance,
     process_frame,
     process_video,
+    process_video_full,
     select_quality_frames,
 )
 
@@ -11,6 +12,7 @@ __all__ = [
     "load_utterance",
     "process_frame",
     "process_video",
+    "process_video_full",
     "save_utterance",
     "select_quality_frames",
 ]

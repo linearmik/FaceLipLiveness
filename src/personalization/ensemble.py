@@ -61,6 +61,10 @@ class EnsemblePersonalizer:
         self.dtw.enroll(user_id, utts)
         self.siamese.enroll(user_id, utts)
 
+    def add_templates(self, user_id: str, utts: list[Utterance], max_templates: int = 10) -> None:
+        self.dtw.add_templates(user_id, utts, max_templates)
+        self.siamese.add_templates(user_id, utts, max_templates)
+
     def save(self, path: str | Path) -> None:
         path = Path(path)
         self.dtw.save(path.with_name(f"{path.stem}_dtw.npz"))
@@ -68,9 +72,7 @@ class EnsemblePersonalizer:
 
     def load_templates(self, path: str | Path) -> None:
         path = Path(path)
-        loaded = type(self.dtw).load(path.with_name(f"{path.stem}_dtw.npz"))
-        self.dtw.templates.update(loaded.templates)
-        self.dtw.ref.update(loaded.ref)
+        self.dtw.load_templates(path.with_name(f"{path.stem}_dtw.npz"))
         self.siamese.load_templates(path.with_name(f"{path.stem}_siamese.npz"))
 
     def score(self, user_id: str, utt: Utterance) -> PersonalScore:

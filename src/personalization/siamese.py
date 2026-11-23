@@ -1,6 +1,7 @@
 # 입술 개인화 v2: 입술 좌표 시퀀스 -> 화자 임베딩 (같은 숫자를 말한 같은 사람끼리 가깝게 학습)
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -84,6 +85,7 @@ class SiamesePersonalizer:
         self.device = device
         self.template = template
         self.templates: dict[str, np.ndarray] = {}
+        self.n_base: dict[str, int] = {}
 
     @torch.no_grad()
     def embed(self, utts: list[Utterance]) -> np.ndarray:
@@ -96,6 +98,19 @@ class SiamesePersonalizer:
             c = e.mean(0)
             e = (c / max(np.linalg.norm(c), 1e-9))[None]
         self.templates[user_id] = e
+        self.n_base[user_id] = len(e)
+
+    def add_templates(self, user_id: str, utts: list[Utterance], max_templates: int = 10) -> None:
+        # 템플릿 갱신: 처음 등록한 것은 남기고, 추가분은 오래된 것부터 교체
+        if self.template != "nearest":
+            raise ValueError("템플릿 갱신은 template='nearest' 에서만 지원합니다.")
+        t = self.templates[user_id]
+        base = self.n_base.get(user_id, len(t))
+        t = np.concatenate([t, self.embed(utts)])
+        keep = max(max_templates, base)
+        if len(t) > keep:
+            t = np.concatenate([t[:base], t[len(t) - (keep - base):]]) if keep > base else t[:base]
+        self.templates[user_id] = t
 
     def save(self, path: str | Path) -> None:
         # 가중치는 저장하지 않음 (model_path 체크포인트를 그대로 씀)
@@ -105,7 +120,7 @@ class SiamesePersonalizer:
         rows = [u for u in users for _ in self.templates[u]]
         vecs = np.concatenate([self.templates[u] for u in users]) if users else np.zeros((0, 1), np.float32)
         np.savez_compressed(path, users=np.array(rows), vecs=vecs, model_path=self.model_path,
-                            template=self.template)
+                            template=self.template, n_base=json.dumps(self.n_base))
 
     def load_templates(self, path: str | Path) -> None:
         with np.load(path, allow_pickle=False) as z:
@@ -114,7 +129,9 @@ class SiamesePersonalizer:
             grouped: dict[str, list[np.ndarray]] = {}
             for u, v in zip(z["users"], z["vecs"]):
                 grouped.setdefault(str(u), []).append(v)
+            base = json.loads(str(z["n_base"])) if "n_base" in z.files else {}
         self.templates.update({u: np.stack(vs) for u, vs in grouped.items()})
+        self.n_base.update({u: base.get(u, len(vs)) for u, vs in grouped.items()})
 
     def score(self, user_id: str, utt: Utterance) -> PersonalScore:
         if user_id not in self.templates:

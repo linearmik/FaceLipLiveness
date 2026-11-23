@@ -39,16 +39,24 @@ def frr_at_far(gen: list[float], imp: list[float], far: float) -> float:
     return float(np.mean(np.array(gen) < thr))
 
 
+def make_dtw(args):
+    if args.dtw_feat == "pos":
+        return DTWPersonalizer()
+    from src.personalization.siamese import load_checkpoint
+    _, ck = load_checkpoint(args.model)
+    return DTWPersonalizer(feat="posvel", mu=ck["mu"], sd=ck["sd"])
+
+
 def make(method: str, args):
     if method == "dtw":
-        return DTWPersonalizer()
+        return make_dtw(args)
     from src.personalization.siamese import SiamesePersonalizer
     template = "nearest" if method == "siamese_nearest" else "mean"
     if method != "ensemble":
         return SiamesePersonalizer(args.model, template=template)
     from src.personalization.ensemble import EnsemblePersonalizer, load_calib
     calib, w = load_calib(args.calib)
-    return EnsemblePersonalizer(DTWPersonalizer(), SiamesePersonalizer(args.model, template=args.template), calib, w)
+    return EnsemblePersonalizer(make_dtw(args), SiamesePersonalizer(args.model, template=args.template), calib, w)
 
 
 def main() -> None:
@@ -60,6 +68,7 @@ def main() -> None:
     ap.add_argument("--model", default=str(ROOT / "models/siamese_lip_all.pt"))
     ap.add_argument("--template", default="nearest", choices=["mean", "nearest"], help="앙상블 안의 샴 템플릿")
     ap.add_argument("--calib", default=str(ROOT / "results/personalization_cv/ensemble_calib.json"))
+    ap.add_argument("--dtw-feat", default="pos", choices=["pos", "posvel"], help="posvel 은 --model 의 mu, sd 사용")
     ap.add_argument("--n-enroll", type=int, default=3)
     ap.add_argument("--seq-len", type=int, default=3)
     ap.add_argument("--n-seq", type=int, default=500)

@@ -269,9 +269,28 @@ model.save(path); DTWPersonalizer.load(path)
 - 앙상블 (`src/personalization/ensemble.py`, `method="ensemble"`): DTW와 샴 점수를 각각 "타인 평균 = 0, 본인 평균 = 1"로 맞춘 뒤 가중 평균(기본 DTW 0.5), 시그모이드로 0~1에 놓는다(타인 평균 0.05, 본인 평균 0.95). `src/fusion/`의 얼굴, 챌린지, 개인화 융합과는 별개로, 개인화 점수 하나를 만드는 단계다.
   - 보정값: `cv_personalization.py`가 fold마다 다른 fold 점수로만 보정해 앙상블을 평가하고(평가 화자 정보가 새지 않게), 전체 점수로 만든 보정값을 `results/personalization_cv/ensemble_calib.json`에 저장한다. 한국어 평가는 이 파일을 쓴다(`--calib`).
 - 기본 개인화 모델: `from src.personalization import load_default_personalizer` → `configs/personalization.yaml`의 `model`(현재 `ensemble`, 증강 샴 `models/siamese_lip_all_geo.pt` + 가장 가까운 템플릿 + 보정값 `models/ensemble_calib.json`)로 만들고, 임계값은 `thresholds.yaml`의 `personal_thr`. 등록 템플릿 저장은 `.save("data/enrolled/lip.npz")` → `lip_dtw.npz`, `lip_siamese.npz` 두 파일, 불러오기는 `.load_templates(같은 경로)`.
+- DTW 특징 옵션: `dtw.feat: posvel` (configs/personalization.yaml) 또는 스크립트 `--dtw-feat posvel` → 좌표에 변화량을 붙이고 샴 체크포인트의 `mu`, `sd`로 표준화(교차 검증에서는 fold 학습 화자 기준). 기본값 `pos`는 기존과 같다.
+- 템플릿 갱신: `add_templates(user_id, utts, max_templates=10)` (DTW, 샴 `nearest`, 앙상블). 처음 등록분은 항상 남기고 추가분은 오래된 것부터 교체, DTW `ref`는 다시 계산. 저장 파일에 처음 등록 개수(`n_base`)가 들어간다.
 - 다른 날 평가: `python scripts/eval_cross_session.py --speaker S001 --sessions 20261113_s1,20261123_s1` → 등록 조건 ①첫날만 ②다른 날만 ③섞어서 3개 ④섞어서 6개 × 테스트 날짜별 3자리 EER, 본인 평균, 본인 거부율(타인 통과 5% 기준). 방법은 dtw, siamese, siamese_nearest, ensemble.
 
 ---
+
+## 7.4 통합 인증 (`src/auth/`) 확정 (임시 판정 포함)
+
+```python
+from src.auth import Authenticator
+auth = Authenticator()                                   # 개인화 = load_default_personalizer(), 템플릿 data/enrolled/lip.npz
+auth.enroll(user_id, {숫자: [Utterance, ...]}, 정렬된 얼굴 목록)
+decision, updated = auth.authenticate(user_id, utt, frames, challenge, onsets, durations, challenge_error)
+```
+
+- 흐름: 얼굴(`face_samples`: 품질 상위 5장 + 1초에 1장 → `src.face.verify`) → 챌린지 오류 코드 → `split_challenge`로 숫자 구간 [표시 시각 i, 다음 표시 시각) + 반응 지연(마지막은 표시 시간 + 꼬리 0.5초)을 잘라 숫자별 개인화 점수 평균 → 립리딩(`NotImplementedError`면 건너뛰고 `scores["skipped"]`에 기록) → 판정 → 템플릿 갱신 → 감사로그(`data/enrolled/audit.sqlite`).
+- 판정 `src/auth/decide.py`는 8장 규칙을 그대로 구현한 **임시 버전**이다. 모든 조건이 게이트이고, `fused_score`는 있는 점수만으로 가중치를 다시 나눈 참고값. 황유림이 `src/fusion/`을 만들면 `pipeline.py`에서 `decide`만 바꾸면 된다.
+- 템플릿 갱신 조건: 통과 + 얼굴 유사도 ≥ `face_thr + face_margin` + 개인화 점수 ≥ `personal_thr + personal_margin` (configs/personalization.yaml `update`). 남의 영상이 템플릿에 섞이지 않게 기준을 판정보다 높게 둔다.
+- 스크립트:
+  - 등록 `python scripts/enroll_user.py --user S001 --sessions 20261113_s1,20261123_s1`
+  - 인증 `python scripts/authenticate.py --user S001 --webcam` 또는 `--video data/raw/S001/<세션>/challenge_372_r1.mp4 --no-update`. 웹캠 인증 영상은 임시 폴더에만 두고 지운다.
+  - 챌린지 영상 평가 `python scripts/eval_challenge_clips.py` → 숫자 1개 영상으로 등록, 이어 말한 챌린지 영상으로 채점, 반응 지연별 EER.
 
 ## 8. ⑥ 점수 융합 (`src/fusion/`) 제안
 
@@ -361,3 +380,4 @@ valid_ratio_min: 0.8
 | v0.7 | 2026-11-12 | 개인화 score 정의 변경(1에서 자르지 않음), 챌린지 길이별 평가 | 김선형 |
 | v0.8 | 2026-11-13 | 입술 개인화 v2 샴 네트워크 (7.2) | 김선형 |
 | v0.9 | 2026-11-23 | 가장 가까운 템플릿, 모양 증강, DTW+샴 앙상블, 다른 날 평가 (7.3) | 김선형 |
+| v1.0 | 2026-11-23 | 통합 인증 src/auth (7.4), 템플릿 갱신, DTW posvel 특징 | 김선형 |
