@@ -10,7 +10,21 @@ import torch
 from src.personalization.siamese import LipEncoder, collate, seq_features
 
 
-def augment(x: np.ndarray, rng: np.random.Generator, sd: np.ndarray) -> np.ndarray:
+def geo_augment(coords: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    # 날마다 달라지는 입 모양 흉내: 입 벌림 크기, 입 폭, 약간의 기울기 (T, 80) -> (T, 80)
+    pts = coords.reshape(len(coords), -1, 2)
+    base = pts.mean(0)
+    move = (pts - base) * [rng.uniform(0.85, 1.15), rng.uniform(0.75, 1.25)]
+    base = base * [rng.uniform(0.95, 1.05), rng.uniform(0.95, 1.05)]
+    a = rng.uniform(-0.08, 0.08)
+    rot = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+    return ((base + move) @ rot.T).reshape(len(coords), -1)
+
+
+def augment(x: np.ndarray, rng: np.random.Generator, sd: np.ndarray, geo: bool = False) -> np.ndarray:
+    if geo:
+        c = geo_augment(x[:, :x.shape[1] // 2], rng)
+        x = np.concatenate([c, np.diff(c, axis=0, prepend=c[:1])], axis=1)
     T = len(x)
     if T > 6:
         a, b = rng.integers(0, 3), rng.integers(0, 3)
@@ -33,7 +47,7 @@ def batch_hard_triplet(emb: torch.Tensor, labels: torch.Tensor, margin: float) -
 
 def train_encoder(data: dict, train_speakers: list[str], steps: int = 3000, speakers_per_batch: int = 8,
                   utts_per_speaker: int = 4, lr: float = 1e-3, margin: float = 0.3, hidden: int = 128,
-                  emb: int = 64, device: str = "cpu", seed: int = 0, log=print
+                  emb: int = 64, device: str = "cpu", seed: int = 0, log=print, geo_aug: bool = False
                   ) -> tuple[LipEncoder, np.ndarray, np.ndarray, dict]:
     random.seed(seed)
     np.random.seed(seed)
@@ -62,7 +76,7 @@ def train_encoder(data: dict, train_speakers: list[str], steps: int = 3000, spea
         seqs, labels = [], []
         for i, s in enumerate(spks):
             for j in rng.choice(len(feats[s][d]), K, replace=False):
-                seqs.append(augment(feats[s][d][j], rng, sd))
+                seqs.append(augment(feats[s][d][j], rng, sd, geo_aug))
                 labels.append(i)
         x, mask = collate(seqs, mu, sd)
         model.train()

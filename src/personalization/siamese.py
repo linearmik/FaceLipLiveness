@@ -51,10 +51,11 @@ def collate(seqs: list[np.ndarray], mu: np.ndarray, sd: np.ndarray) -> tuple[tor
 
 
 def save_checkpoint(path: str | Path, model: LipEncoder, mu: np.ndarray, sd: np.ndarray,
-                    cfg: dict, split: dict) -> None:
+                    cfg: dict, split: dict, meta: dict | None = None) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"state_dict": model.state_dict(), "mu": mu, "sd": sd, "cfg": cfg, "split": split}, path)
+    torch.save({"state_dict": model.state_dict(), "mu": mu, "sd": sd, "cfg": cfg, "split": split,
+                "meta": meta or {}}, path)
 
 
 def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[LipEncoder, dict]:
@@ -65,17 +66,25 @@ def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[LipEncoder, 
     return model, ckpt
 
 
+TEMPLATES = ("mean", "nearest")
+
+
 class SiamesePersonalizer:
     method = "siamese"
 
-    def __init__(self, model_path: str | Path, threshold: float = 0.5, device: str = "cpu"):
+    def __init__(self, model_path: str | Path, threshold: float = 0.5, device: str = "cpu",
+                 template: str = "mean"):
+        if template not in TEMPLATES:
+            raise ValueError(f"template 은 {TEMPLATES} 중 하나: {template}")
         self.model_path = str(model_path)
         self.model, ckpt = load_checkpoint(model_path, device)
         self.mu, self.sd = ckpt["mu"], ckpt["sd"]
         self.split = ckpt.get("split", {})
+        self.meta = ckpt.get("meta", {})
         self.threshold = threshold
         self.device = device
-        self.templates: dict[str, np.ndarray] = {}
+        self.template = template
+        self.templates: dict[str, np.ndarray] = {}  # 사용자 -> (k, emb), mean 이면 k=1
 
     @torch.no_grad()
     def embed(self, utts: list[Utterance]) -> np.ndarray:
@@ -83,25 +92,35 @@ class SiamesePersonalizer:
         return self.model(x.to(self.device), mask.to(self.device)).cpu().numpy()
 
     def enroll(self, user_id: str, utts: list[Utterance]) -> None:
-        c = self.embed(utts).mean(0)
-        self.templates[user_id] = c / max(np.linalg.norm(c), 1e-9)
+        e = self.embed(utts)
+        if self.template == "mean":
+            c = e.mean(0)
+            e = (c / max(np.linalg.norm(c), 1e-9))[None]
+        self.templates[user_id] = e
 
     def save(self, path: str | Path) -> None:
         # 등록 템플릿(사용자별 임베딩)만 저장, 가중치는 model_path 의 체크포인트를 그대로 씀
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         users = sorted(self.templates)
-        vecs = np.stack([self.templates[u] for u in users]) if users else np.zeros((0, 1), np.float32)
-        np.savez_compressed(path, users=np.array(users), vecs=vecs, model_path=self.model_path)
+        rows = [u for u in users for _ in self.templates[u]]
+        vecs = np.concatenate([self.templates[u] for u in users]) if users else np.zeros((0, 1), np.float32)
+        np.savez_compressed(path, users=np.array(rows), vecs=vecs, model_path=self.model_path,
+                            template=self.template)
 
     def load_templates(self, path: str | Path) -> None:
         with np.load(path, allow_pickle=False) as z:
-            self.templates.update({str(u): v for u, v in zip(z["users"], z["vecs"])})
+            if "template" in z.files:
+                self.template = str(z["template"])
+            grouped: dict[str, list[np.ndarray]] = {}
+            for u, v in zip(z["users"], z["vecs"]):
+                grouped.setdefault(str(u), []).append(v)
+        self.templates.update({u: np.stack(vs) for u, vs in grouped.items()})
 
     def score(self, user_id: str, utt: Utterance) -> PersonalScore:
         if user_id not in self.templates:
             raise KeyError(f"등록되지 않은 사용자: {user_id}")
-        cos = float(self.embed([utt])[0] @ self.templates[user_id])
+        cos = float((self.templates[user_id] @ self.embed([utt])[0]).max())  # nearest: 가장 비슷한 등록 발화
         s = (cos + 1.0) / 2.0  # 코사인 유사도 [-1, 1] -> [0, 1]
         return PersonalScore(user_id=user_id, distance=1.0 - cos, score=s,
                              passed=s >= self.threshold, method=self.method)

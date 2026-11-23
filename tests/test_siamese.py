@@ -92,3 +92,59 @@ def test_siamese_follows_personalizer_protocol(tmp_path):
     q.load_templates(tmp_path / "templates.npz")
     u = utt(12, 7)
     assert abs(p.score("S001:3", u).score - q.score("S001:3", u).score) < 1e-6
+
+
+def _ckpt(tmp_path):
+    save_checkpoint(tmp_path / "m.pt", LipEncoder(), np.zeros(160, np.float32), np.ones(160, np.float32),
+                    {"in_dim": 160, "hidden": 128, "emb": 64}, {}, {"geo_aug": True})
+    return tmp_path / "m.pt"
+
+
+def test_nearest_template_matches_enrolled_clip(tmp_path):
+    enrolled = [utt(10, i) for i in range(3)]
+    ck = _ckpt(tmp_path)
+    near = SiamesePersonalizer(ck, template="nearest")
+    mean = SiamesePersonalizer(ck)
+    near.enroll("G01:3", enrolled)
+    mean.enroll("G01:3", enrolled)
+    assert near.templates["G01:3"].shape == (3, 64) and mean.templates["G01:3"].shape == (1, 64)
+    assert abs(near.score("G01:3", enrolled[1]).score - 1.0) < 1e-5
+    assert near.score("G01:3", enrolled[1]).score >= mean.score("G01:3", enrolled[1]).score
+    assert near.meta == {"geo_aug": True}
+
+
+def test_nearest_templates_roundtrip(tmp_path):
+    ck = _ckpt(tmp_path)
+    p = SiamesePersonalizer(ck, template="nearest")
+    p.enroll("A:1", [utt(10, i) for i in range(3)])
+    p.enroll("B:1", [utt(9, i + 5) for i in range(2)])
+    p.save(tmp_path / "t.npz")
+    q = SiamesePersonalizer(ck)
+    q.load_templates(tmp_path / "t.npz")
+    assert q.template == "nearest" and q.templates["A:1"].shape == (3, 64) and q.templates["B:1"].shape == (2, 64)
+    u = utt(12, 7)
+    assert abs(p.score("A:1", u).score - q.score("A:1", u).score) < 1e-6
+
+
+def test_geo_augment_keeps_shape_and_changes_opening():
+    from src.personalization.train import augment, geo_augment
+    rng = np.random.default_rng(0)
+    x = seq_features(utt(20, 3))
+    c = x[:, :80]
+    g = geo_augment(c, rng)
+    assert g.shape == c.shape and not np.allclose(g, c)
+    y = augment(x, rng, np.ones(160, np.float32), geo=True)
+    assert y.shape[1] == 160 and y.dtype == np.float32
+
+
+def test_ensemble_calibration_and_alignment():
+    from src.personalization.ensemble import calibrate, combine, fuse_rows
+    rows = lambda gen, imp: ([{"owner": "A", "digit": 1, "kind": "genuine", "speaker": "A", "score": gen}] +
+                             [{"owner": "A", "digit": 1, "kind": "impostor", "speaker": "B", "score": imp}])
+    d, s = rows(0.6, 0.4), rows(0.9, 0.7)
+    calib = {"dtw": calibrate(d), "siamese": calibrate(s)}
+    assert abs(combine(0.6, 0.9, calib) - 0.95) < 0.01 and abs(combine(0.4, 0.7, calib) - 0.05) < 0.01
+    f = fuse_rows(d, s, calib)
+    assert f[0]["score"] > f[1]["score"] and f[0]["method"] == "ensemble"
+    with pytest.raises(ValueError):
+        fuse_rows(d, s[::-1], calib)

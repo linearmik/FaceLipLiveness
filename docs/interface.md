@@ -232,7 +232,7 @@ model.save(path); DTWPersonalizer.load(path)
 | `distance` | v1: 등록 템플릿들과의 DTW 거리 중 최솟값 / v2: 샴 임베딩 거리 |
 | `score` | 0~1, 높을수록 본인 (아래 정의) |
 | `passed` | `score >= threshold` |
-| `method` | `"dtw"` / `"siamese"` |
+| `method` | `"dtw"` / `"siamese"` / `"ensemble"` |
 
 - 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면(녹화 도구 영상) 숫자가 뜨기 전 준비 구간을 자르고, 입 안쪽 벌림(13, 14번 점)이 움직이는 구간만 앞뒤 3프레임 여유를 두고 남긴다(GRID 단어 구간과 길이를 맞추기 위해). `valid=False` 프레임은 뺀다.
 - DTW: 프레임 간 유클리드 거리, Sakoe-Chiba 밴드 30%, 누적 거리를 (n + m)으로 나눠 길이 정규화.
@@ -259,6 +259,16 @@ model.save(path); DTWPersonalizer.load(path)
 - 교차 검증: `python scripts/cv_personalization.py` → 화자를 3묶음으로 나눠 샴을 3번 학습하고, 모든 화자를 한 번씩 "처음 보는 사람"으로 DTW와 샴을 비교. 두 방법은 같은 시드로 같은 타인 표본과 챌린지를 사용. 결과는 `results/personalization_cv/` (summary.csv, eer_vs_length.png). 보고서 수치는 이 결과를 쓴다.
 - 방법 간 차이: `python scripts/compare_methods.py` → 저장된 교차 검증 점수로 EER 차이(DTW - 샴)와 화자 단위 짝지은 부트스트랩 95% 구간. 구간이 0보다 크면 개선이 우연이 아님.
 - 다른 데이터(한국어 녹화)에 쓸 최종 모델: `train_siamese.py --test-ratio 0 --out models/siamese_lip_all.pt` (GRID 33명 전원 학습). 평가 시 화자 이름이 학습 화자와 겹칠 때만 경고.
+
+### 7.3 다른 날 변화 보완 (v0.9)
+
+다른 날 녹화(S001 11-13 → 11-23)에서 샴이 크게 흔들려서 세 가지를 추가했다. 모두 옵션이라 기존 결과는 그대로 재현된다.
+
+- 가장 가까운 템플릿: `SiamesePersonalizer(model_path, template="nearest")`. 등록 임베딩 평균 대신 등록 발화 각각과 비교해 가장 높은 코사인을 쓴다(DTW와 같은 방식). 스크립트 옵션 `--template nearest`. 템플릿 파일은 사용자당 여러 줄로 저장되고, 예전(평균) 파일도 그대로 읽힌다.
+- 모양 증강: `train_siamese.py --geo-aug`, `cv_personalization.py --geo-aug`. 학습 때 입 움직임 크기(세로 0.75~1.25배, 가로 0.85~1.15배), 기본 입 모양 크기(0.95~1.05배), 기울기(±4.6도)를 무작위로 바꾼다. 23일 영상의 입 폭 +4%, 입 벌림 -14% 같은 날마다의 변화를 흉내 낸다. 체크포인트 `meta`에 `geo_aug` 기록.
+- 앙상블 (`src/personalization/ensemble.py`, `method="ensemble"`): DTW와 샴 점수를 각각 "타인 평균 = 0, 본인 평균 = 1"로 맞춘 뒤 가중 평균(기본 DTW 0.5), 시그모이드로 0~1에 놓는다(타인 평균 0.05, 본인 평균 0.95). `src/fusion/`의 얼굴, 챌린지, 개인화 융합과는 별개로, 개인화 점수 하나를 만드는 단계다.
+  - 보정값: `cv_personalization.py`가 fold마다 다른 fold 점수로만 보정해 앙상블을 평가하고(평가 화자 정보가 새지 않게), 전체 점수로 만든 보정값을 `results/personalization_cv/ensemble_calib.json`에 저장한다. 한국어 평가는 이 파일을 쓴다(`--calib`).
+- 다른 날 평가: `python scripts/eval_cross_session.py --speaker S001 --sessions 20261113_s1,20261123_s1` → 등록 조건 ①첫날만 ②다른 날만 ③섞어서 3개 ④섞어서 6개 × 테스트 날짜별 3자리 EER, 본인 평균, 본인 거부율(타인 통과 5% 기준). 방법은 dtw, siamese, siamese_nearest, ensemble.
 
 ---
 
@@ -349,3 +359,4 @@ valid_ratio_min: 0.8
 | v0.6 | 2026-11-11 | 숫자 단위 개인화 평가, GRID 준비 스크립트 (7.1) | 김선형 |
 | v0.7 | 2026-11-12 | 개인화 score 정의 변경(1에서 자르지 않음), 챌린지 길이별 평가 | 김선형 |
 | v0.8 | 2026-11-13 | 입술 개인화 v2 샴 네트워크 (7.2) | 김선형 |
+| v0.9 | 2026-11-23 | 가장 가까운 템플릿, 모양 증강, DTW+샴 앙상블, 다른 날 평가 (7.3) | 김선형 |
