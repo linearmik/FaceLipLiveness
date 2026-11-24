@@ -195,7 +195,7 @@ def consume(challenge_id: str) -> Challenge   # 한 번 쓰면 재사용 불가 
 
 ---
 
-## 6. ④ 립리딩 (`src/lipreading/`) 제안
+## 6. ④ 립리딩 (`src/lipreading/`) 구현 (모델 학습 전에는 MAR 폴백)
 
 > 아래 수정 가능. 입력(`Utterance` .npz의 `roi`, `prompt_onsets_sec`)은 확정.
 
@@ -209,10 +209,14 @@ def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
 | `probs` | (n_digits, 10) 구간별 숫자 확률 |
 | `challenge_score` | 챌린지 숫자 확률의 기하평균 (0~1) |
 | `per_digit_match` | 구간별 일치 여부 |
-| `passed` | 기준은 `configs/thresholds.yaml` |
+| `passed` | `challenge_score >= challenge_thr` (`configs/thresholds.yaml`) |
+| `method` | `model` 학습 모델 / `mar` 입 벌림 비율 규칙 폴백 (기본값 `model`) |
 
-- 구간 클립 길이: 25 fps 기준 **29프레임** (LRW와 동일). 슬롯이 이보다 짧으면 양옆 프레임을 포함해 29프레임을 맞춘다.
+- 구간: 숫자 i 는 `t0 + i*slot_sec` 에 표시되므로 `[t0 + i*slot_sec + delay_sec, + slot_sec]` (마지막 숫자는 `tail_sec` 추가). 지연은 `configs/lipreading.yaml` 최상위 `delay_sec`(학습 클립도 같은 값으로 자름), 꼬리는 `predict.tail_sec`.
+- 구간 클립 길이: 25 fps 기준 **29프레임** (LRW와 동일). 구간 중앙을 기준으로 자르고, 영상 밖은 양 끝 프레임으로 채운다.
 - 판정은 "무엇을 말했나 맞히기"보다 **"챌린지 숫자를 말했을 확률"(`challenge_score`)** 을 우선 사용한다.
+- 폴백: `predict.checkpoint` 가 없으면 MAR(세로 벌림/가로 폭) 시계열로 구간마다 입 열림이 1~`max_peaks`번이고 변화폭이 `min_range` 이상인지 본다. 숫자는 구분하지 못하므로 `challenge_score` = 통과 구간 비율. 사진/정지 영상, 말하지 않는 영상, 구간이 어긋난 재생 영상을 거르는 1차 방어.
+- `predict` 는 `NotImplementedError` 를 내지 않는다 (모델이 없으면 폴백).
 
 ---
 
