@@ -12,7 +12,7 @@ import numpy as np
 from src.common.config import ROOT, load_config, load_thresholds
 from src.common.types import Challenge, LipReadResult, Utterance
 from src.lipreading.inputs import extract_clip
-from src.lipreading.mar import check_segment, mar_series
+from src.lipreading.mar import check_segments, mar_series
 
 NUM_CLASSES = 10
 Classifier = Callable[[list[np.ndarray]], np.ndarray]   # 클립 목록 (T, 96, 96) -> (n, 10) 확률
@@ -46,21 +46,22 @@ def result_from_probs(probs: np.ndarray, digits: list[int], thr: float, method: 
                          method=method)
 
 
+def window_spans(windows: list[tuple[float, float]], fps: float) -> list[tuple[int, int]]:
+    # (시작초, 길이) -> (시작 프레임, 끝 프레임). 이어지는 구간이 겹치지 않도록 양 끝 모두 내림
+    return [(int(np.floor(s * fps + 1e-6)), int(np.floor((s + d) * fps + 1e-6))) for s, d in windows]
+
+
 def mar_predict(utt: Utterance, digits: list[int], windows: list[tuple[float, float]], thr: float,
                 cfg: dict | None = None) -> LipReadResult:
     # 숫자를 맞히지 못하므로: 구간이 통과하면 챌린지 숫자에 확률 1, 아니면 균등 분포.
     # challenge_score = 통과한 구간 비율 (모든 구간이 통과해야 1)
-    mar = mar_series(utt.lip_lm, utt.valid)
+    segs = check_segments(mar_series(utt.lip_lm, utt.valid), window_spans(windows, utt.fps), cfg)
     probs = np.full((len(digits), NUM_CLASSES), 1.0 / NUM_CLASSES)
-    match = []
-    for i, ((s, d), digit) in enumerate(zip(windows, digits)):
-        a = max(0, int(np.floor(s * utt.fps)))
-        b = min(len(mar), int(np.ceil((s + d) * utt.fps)))
-        ok = b - a >= 3 and check_segment(mar[a:b], cfg).passed
+    match = [s.passed for s in segs]
+    for i, (ok, digit) in enumerate(zip(match, digits)):
         if ok:
             probs[i] = 0.0
             probs[i, digit] = 1.0
-        match.append(ok)
     score = float(np.mean(match)) if match else 0.0
     pred = [d if ok else -1 for d, ok in zip(digits, match)]
     return LipReadResult(pred_digits=pred, probs=probs, challenge_score=score, per_digit_match=match,

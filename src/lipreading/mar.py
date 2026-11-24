@@ -4,7 +4,7 @@
 # 입력 lip_lm: (T, 40, 2) 정규화 좌표 (입 중심 원점, 눈 거리 1), 인덱스 순서는 preprocess.geometry.LIP_IDX
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -35,15 +35,27 @@ def _smooth(x: np.ndarray, k: int) -> np.ndarray:
     return np.convolve(np.pad(x, (k // 2, k - 1 - k // 2), mode="edge"), np.ones(k) / k, mode="valid")
 
 
-def count_peaks(x: np.ndarray, min_prominence: float) -> int:
-    # 입 열림 횟수: 극댓값 중 양쪽 골짜기보다 min_prominence 이상 높은 것
-    n = 0
+def find_peaks(x: np.ndarray, min_prominence: float) -> list[int]:
+    # 입 열림 위치: 극댓값 중 돌출도(양쪽으로 더 높은 점을 만나기 전까지의 최저점 중 높은 쪽과의 차)가
+    # min_prominence 이상인 것. 영상 맨 앞/끝 프레임은 봉우리로 보지 않는다
+    x = np.asarray(x, dtype=np.float64)
+    out = []
     for i in range(1, len(x) - 1):
-        if x[i] >= x[i - 1] and x[i] > x[i + 1]:
-            left, right = x[: i + 1].min(), x[i:].min()
-            if x[i] - max(left, right) >= min_prominence:
-                n += 1
-    return n
+        if not (x[i] >= x[i - 1] and x[i] > x[i + 1]):
+            continue
+        j = i
+        while j > 0 and x[j - 1] <= x[i]:
+            j -= 1
+        k = i
+        while k < len(x) - 1 and x[k + 1] <= x[i]:
+            k += 1
+        if x[i] - max(x[j:i + 1].min(), x[i:k + 1].min()) >= min_prominence:
+            out.append(i)
+    return out
+
+
+def count_peaks(x: np.ndarray, min_prominence: float) -> int:
+    return len(find_peaks(x, min_prominence))
 
 
 @dataclass
@@ -51,14 +63,44 @@ class MarSegment:
     range: float      # 구간 안 MAR 최댓값 - 최솟값 (움직임 크기)
     peaks: int        # 입 열림 횟수
     passed: bool
+    peak_frames: list[int] = field(default_factory=list)   # 입 열림 위치 (전체 시계열 기준 프레임)
+
+
+def _judge(rng: float, peaks: list[int], c: dict) -> bool:
+    return rng >= c["min_range"] and 1 <= len(peaks) <= c["max_peaks"]
 
 
 def check_segment(mar: np.ndarray, cfg: dict | None = None) -> MarSegment:
-    # 한 숫자 구간: 움직임이 충분하고 입 열림이 1 ~ max_peaks 번이면 통과 (한국어 숫자는 단음절)
+    # 잘라 둔 한 구간만으로 판정 (구간 경계에 걸친 열림은 놓칠 수 있어 인증에는 check_segments 를 쓴다)
     c = {**DEFAULT_MAR, **(cfg or {})}
     x = _smooth(np.asarray(mar, dtype=np.float64), int(c["smooth"]))
     if len(x) < 3:
         return MarSegment(0.0, 0, False)
     rng = float(x.max() - x.min())
-    peaks = count_peaks(x, c["min_prominence"])
-    return MarSegment(rng, peaks, rng >= c["min_range"] and 1 <= peaks <= c["max_peaks"])
+    peaks = find_peaks(x, c["min_prominence"])
+    return MarSegment(rng, len(peaks), _judge(rng, peaks, c), peaks)
+
+
+def mouth_openings(mar: np.ndarray, cfg: dict | None = None) -> list[int]:
+    # 전체 시계열에서 입 열림 프레임 위치 (평활화 후 봉우리)
+    c = {**DEFAULT_MAR, **(cfg or {})}
+    return find_peaks(_smooth(np.asarray(mar, dtype=np.float64), int(c["smooth"])), c["min_prominence"])
+
+
+def check_segments(mar: np.ndarray, spans: list[tuple[int, int]], cfg: dict | None = None) -> list[MarSegment]:
+    # 숫자 구간 여러 개: 봉우리는 전체 시계열에서 찾고, 봉우리 위치가 속한 구간에 센다.
+    # 입이 가장 크게 벌어진 순간이 구간 경계 근처여도 놓치지 않는다. spans: [(시작 프레임, 끝 프레임), ...]
+    c = {**DEFAULT_MAR, **(cfg or {})}
+    x = _smooth(np.asarray(mar, dtype=np.float64), int(c["smooth"]))
+    peaks = mouth_openings(mar, c)
+    out = []
+    for a, b in spans:
+        a, b = max(0, a), min(len(x), b)
+        if b - a < 3:
+            out.append(MarSegment(0.0, 0, False))
+            continue
+        seg = x[a:b]
+        rng = float(seg.max() - seg.min())
+        mine = [p for p in peaks if a <= p < b]
+        out.append(MarSegment(rng, len(mine), _judge(rng, mine, c), mine))
+    return out

@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.common.config import load_config  # noqa: E402
 from src.data import build_index  # noqa: E402
-from src.lipreading.mar import DEFAULT_MAR, check_segment, mar_series  # noqa: E402
+from src.lipreading.mar import DEFAULT_MAR, check_segments, mar_series  # noqa: E402
 
 
 def segments(utt, delay: float) -> list[tuple[int, int]]:
@@ -53,9 +53,9 @@ def main() -> None:
         frozen = np.repeat(utt.lip_lm[utt.valid.argmax()][None], utt.num_frames, 0)
         frozen = frozen + rng.normal(0, args.jitter, frozen.shape).astype(np.float32)
         m_live, m_static = mar_series(utt.lip_lm, utt.valid), mar_series(frozen)
-        for a, b in segments(utt, args.delay):
-            live.append(check_segment(m_live[a:b], mcfg))
-            static.append(check_segment(m_static[a:b], mcfg))
+        spans = segments(utt, args.delay)
+        live += check_segments(m_live, spans, mcfg)
+        static += check_segments(m_static, spans, mcfg)
     if not live:
         sys.exit(f"prompt_onsets_sec 가 있는 digit/challenge 발화가 없습니다: {args.data}")
 

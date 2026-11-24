@@ -4,7 +4,7 @@ num_classes: 10
 crop_size: 88                  # 96 ROI 에서 자르는 크기. 학습: 랜덤 크롭, 평가/인증: 중앙 크롭
 input_size: 96                 # 크롭 후 프런트엔드 입력 크기로 리사이즈 (probe_frontend.py 결과로 96 / 224 중 선택)
 clip_frames: 29                # 25 fps 기준 (LRW와 동일)
-delay_sec: 0.4                 # 숫자가 뜬 뒤 입이 움직이기 시작하기까지. 학습 클립과 인증 구간 모두 이만큼 뒤로 민다
+delay_sec: 0.2                 # 숫자 표시 후 이만큼 뒤부터 그 숫자 구간 (웹캠 측정: 입 열림 최대가 표시 후 0.4~0.55초). 학습 클립과 인증 구간 공통
 seed: 42
 backend:
   hidden: 256                  # BiGRU 은닉 크기 (양방향이라 출력은 2배)
@@ -36,7 +36,7 @@ pretrained:                    # OLKAVS 공개 가중치 중 시각 프런트엔
   front_dim: 512
 predict:                       # 인증 시 립리딩 (src/lipreading/predict.py)
   checkpoint: models/lipreading/lipreading_olkavs.pt   # 없으면 아래 MAR 규칙 판정으로 대신한다
-  use_model: true             # 반응 지연은 최상위 delay_sec (학습 클립과 공통, 없으면 0.4)
+  use_model: true             # 반응 지연은 최상위 delay_sec (학습 클립과 공통)
   tail_sec: 0.5                # 마지막 숫자 구간에 더하는 꼬리
 mar:                           # 폴백 규칙 (src/lipreading/mar.py), 임시값: scripts/eval_mar.py 로 조정
   smooth: 3                    # 이동평균 프레임 수

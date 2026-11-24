@@ -26,7 +26,7 @@ from src.challenge import pick_digits  # noqa: E402
 from src.challenge.vocab import load_vocab  # noqa: E402
 from src.common.config import load_config  # noqa: E402
 from src.common.types import Challenge  # noqa: E402
-from src.lipreading.mar import check_segment, mar_series  # noqa: E402
+from src.lipreading.mar import check_segments, mar_series, mouth_openings  # noqa: E402
 from src.preprocess import process_video  # noqa: E402
 from src.preprocess.landmarker import FaceLandmarker  # noqa: E402
 
@@ -95,16 +95,21 @@ def analyse(utt, challenge: Challenge, t0: float) -> tuple[object, list[str]]:
     res = predict_mod.predict(utt, challenge, t0)
     windows = predict_mod.digit_windows(challenge, t0, cfg.get("delay_sec", 0.4),
                                         cfg.get("predict", {}).get("tail_sec", 0.5))
-    mar = mar_series(utt.lip_lm, utt.valid)
+    segs = check_segments(mar_series(utt.lip_lm, utt.valid), predict_mod.window_spans(windows, utt.fps), cfg.get("mar"))
     lines = [f"판정 {'통과' if res.passed else '탈락'} | 방법 {res.method} | 점수 {res.challenge_score:.2f}"
              f" | 얼굴 추적 {utt.valid_ratio:.0%}"]
-    for i, ((s, d), digit) in enumerate(zip(windows, challenge.digits)):
-        a, b = int(np.floor(s * utt.fps)), int(np.ceil((s + d) * utt.fps))
-        seg = check_segment(mar[a:b], cfg.get("mar"))
+    for i, (seg, digit) in enumerate(zip(segs, challenge.digits)):
         top = int(np.argmax(res.probs[i]))
+        shown = t0 + i * challenge.slot_sec  # 숫자가 화면에 뜬 시각
+        when = ", ".join(f"+{p / utt.fps - shown:.2f}s" for p in seg.peak_frames) or "-"
         lines.append(f"{i + 1}. {digit}({KOREAN_DIGITS[digit]}) -> 예측 {res.pred_digits[i]} "
                      f"p={res.probs[i, digit]:.2f} (최고 {top}:{res.probs[i, top]:.2f}) | "
-                     f"MAR 변화 {seg.range:.2f}, 열림 {seg.peaks}회 {'O' if seg.passed else 'X'}")
+                     f"MAR 변화 {seg.range:.2f}, 열림 {seg.peaks}회 [표시 후 {when}] {'O' if seg.passed else 'X'}")
+    # 숫자 구간 밖의 열림 (반응 지연 확인용): 너무 이르거나 늦으면 delay_sec 조정
+    inside = {p for s in segs for p in s.peak_frames}
+    outside = [p for p in mouth_openings(mar_series(utt.lip_lm, utt.valid), cfg.get("mar")) if p not in inside]
+    if outside:
+        lines.append("구간 밖 열림: " + ", ".join(f"{p / utt.fps - t0:+.2f}s(첫 숫자 기준)" for p in outside))
     return res, lines
 
 

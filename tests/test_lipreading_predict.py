@@ -92,6 +92,28 @@ def test_mar_predict_passes_speaking_and_rejects_photo():
     assert not photo.passed and photo.challenge_score == 0.0 and photo.pred_digits == [-1, -1, -1]
 
 
+def test_mar_predict_counts_opening_near_window_edge():
+    # 반응이 늦어 입이 가장 크게 벌어진 순간이 구간 끝 근처여도 그 구간의 열림으로 센다
+    # (구간 안에서만 봉우리를 찾으면 계속 올라가기만 하는 모양이라 0회가 되던 문제)
+    ch, t0 = challenge(), 1.0
+    w = digit_windows(ch, t0, 0.4, 0.5)
+    t = np.arange(150) / FPS
+    mar = np.full(150, 0.05)
+    for i in range(3):
+        mar += 0.4 * np.exp(-((t - (t0 + i + 0.4 + 0.94)) / 0.12) ** 2)   # 구간 끝 0.06초 전
+    r = mar_predict(make_utt(mar), ch.digits, w, thr=0.5)
+    assert r.per_digit_match == [True, True, True]
+
+
+def test_check_segments_assigns_each_peak_once():
+    from src.lipreading.mar import check_segments
+
+    x = np.zeros(60)
+    x[19:22] = [0.3, 0.5, 0.3]              # 프레임 20, 두 구간 경계
+    segs = check_segments(x, [(0, 20), (20, 40), (40, 60)], {"smooth": 1, "min_range": 0.1})
+    assert [s.peaks for s in segs] == [0, 1, 0] and segs[1].peak_frames == [20]
+
+
 def test_mar_predict_rejects_missing_syllables():
     # 숫자 3개 중 1개만 말한 영상 -> 나머지 구간에 입 열림이 없어 탈락
     ch, t0 = challenge(), 1.0
