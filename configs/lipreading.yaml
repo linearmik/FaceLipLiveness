@@ -17,3 +17,12 @@ checkpoint_dir: models/lipreading
 pretrained:                    # OLKAVS 공개 가중치 중 시각 프런트엔드(encoder.front.*)만 사용
   path: models/olkavs/multiview_lip.pt   # git 제외, 라이선스 미명시라 저장소에 올리지 않는다
   front_dim: 512
+predict:                       # 인증 시 립리딩 (src/lipreading/predict.py)
+  checkpoint: models/lipreading/lipreading_olkavs.pt   # 없으면 아래 MAR 규칙 판정으로 대신한다
+  use_model: true             # 반응 지연은 최상위 delay_sec (학습 클립과 공통, 없으면 0.4)
+  tail_sec: 0.5                # 마지막 숫자 구간에 더하는 꼬리
+mar:                           # 폴백 규칙 (src/lipreading/mar.py), 임시값: scripts/eval_mar.py 로 조정
+  smooth: 3                    # 이동평균 프레임 수
+  min_range: 0.10              # 구간 안 MAR 변화폭 최소 (정지 사진/말 안 함 거르기)
+  min_prominence: 0.05         # 입 열림 한 번으로 셀 최소 높이
+  max_peaks: 2                 # 단음절 숫자인데 이보다 많이 열리면 다른 말을 한 것으로 본다

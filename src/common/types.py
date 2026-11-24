@@ -71,6 +71,7 @@ class LipReadResult:
     challenge_score: float
     per_digit_match: list[bool]
     passed: bool
+    method: str = "model"        # model: 학습 모델 | mar: 입 벌림 비율 규칙 폴백
 
 
 @dataclass
