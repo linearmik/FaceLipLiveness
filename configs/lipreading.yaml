@@ -14,3 +14,6 @@ split:
   val_ratio: 0.15
   test_ratio: 0.15
 checkpoint_dir: models/lipreading
+pretrained:                    # OLKAVS 공개 가중치 중 시각 프런트엔드(encoder.front.*)만 사용
+  path: models/olkavs/multiview_lip.pt   # git 제외, 라이선스 미명시라 저장소에 올리지 않는다
+  front_dim: 512
