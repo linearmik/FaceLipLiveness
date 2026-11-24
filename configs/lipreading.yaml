@@ -1,19 +1,36 @@
 # ④ 립리딩(숫자 0~9) 모델 설정 (src/lipreading/)
-model: resnet18_tcn            # 초안, 구조 확정 시 변경
+model: olkavs_bigru            # OLKAVS 시각 프런트엔드(3D Conv + ResNet) + BiGRU + 선형 분류기
 num_classes: 10
-input_size: 88                 # 학습: 96에서 랜덤 크롭, 평가/인증: 중앙 크롭
+crop_size: 88                  # 96 ROI 에서 자르는 크기. 학습: 랜덤 크롭, 평가/인증: 중앙 크롭
+input_size: 96                 # 크롭 후 프런트엔드 입력 크기로 리사이즈 (probe_frontend.py 결과로 96 / 224 중 선택)
 clip_frames: 29                # 25 fps 기준 (LRW와 동일)
+delay_sec: 0.4                 # 숫자가 뜬 뒤 입이 움직이기 시작하기까지. 학습 클립과 인증 구간 모두 이만큼 뒤로 민다
 seed: 42
+backend:
+  hidden: 256                  # BiGRU 은닉 크기 (양방향이라 출력은 2배)
+  layers: 2
+  dropout: 0.3
+augment:
+  time_jitter: 3               # 학습 시 클립 중심을 ±3 프레임 흔든다 (반응 지연 오차 대비)
+  hflip: 0.5                   # 좌우 반전 확률
+  time_mask: 5                 # 최대 5 프레임을 클립 평균값으로 가린다
 train:
-  epochs: 50
-  batch_size: 32
+  epochs: 40
+  freeze_epochs: 10            # 처음 N epoch 는 프런트엔드를 고정하고 BiGRU/분류기만 학습
+  frontend_lr_scale: 0.1       # 프런트엔드를 풀 때 학습률 배수
+  batch_size: 16
   lr: 0.0003
   weight_decay: 0.0001
+  label_smoothing: 0.1
+  min_valid: 0.8               # 얼굴 추적 유효 프레임 비율이 이보다 낮은 발화는 제외
+  device: auto                 # auto: GPU 있으면 cuda
 split:
-  by: speaker                  # 화자 단위로 분리해 데이터 누수를 막는다
+  mode: loso                   # loso: 화자 하나씩 빼서 평가 (화자가 적을 때) | speaker: 아래 비율로 화자 단위 분리
   val_ratio: 0.15
   test_ratio: 0.15
 checkpoint_dir: models/lipreading
+results_dir: results/lipreading
+confusion_pair_rate: 0.15      # 혼동행렬에서 (i->j + j->i) / (i,j 샘플 수) 가 이 이상이면 혼동 쌍 후보
 pretrained:                    # OLKAVS 공개 가중치 중 시각 프런트엔드(encoder.front.*)만 사용
   path: models/olkavs/multiview_lip.pt   # git 제외, 라이선스 미명시라 저장소에 올리지 않는다
   front_dim: 512

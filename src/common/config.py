@@ -39,6 +39,11 @@ def load_thresholds(path: str | Path = CONFIG_DIR / "thresholds.yaml") -> Thresh
 
 
 def set_seed(seed: int) -> None:
-    # 재현성: 학습 모델이 들어오면 torch seed도 여기서 함께 고정한다
+    # 재현성: torch 가 설치되어 있으면 torch seed 도 함께 고정한다
     random.seed(seed)
     np.random.seed(seed)
+    try:
+        import torch
+    except ImportError:
+        return
+    torch.manual_seed(seed)
