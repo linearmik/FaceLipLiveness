@@ -9,11 +9,14 @@ import numpy as np
 
 from src.lipreading.evaluate import confusing_pairs
 
-KOREAN = ["공", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"]
+KOREAN = ["공", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"]   # summary.md (보고서 본문 표)
+ROMAN = ["gong", "il", "i", "sam", "sa", "o", "yuk", "chil", "pal", "gu"]   # 그림 (영어)
 
 # 색: 카테고리 슬롯 순서 고정 (모델 비교 순서가 바뀌어도 같은 모델은 같은 색)
 SERIES_COLOR = {"olkavs": "#2a78d6", "scratch": "#eb6834", "probe": "#1baf7a"}
 SERIES_NAME = {"olkavs": "OLKAVS 사전학습 + 미세조정", "scratch": "사전학습 없음", "probe": "OLKAVS 고정 + 선형 (probe)"}
+SERIES_LABEL = {"olkavs": "OLKAVS pretrained + fine-tuned", "scratch": "From scratch",
+                "probe": "OLKAVS frozen + linear probe"}   # 그림 범례 (영어)
 SEQ = ["#fcfcfb", "#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"]
 SURFACE, INK, INK2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
 KOREAN_FONTS = ["Malgun Gothic", "NanumGothic", "AppleGothic", "Noto Sans CJK KR"]
@@ -71,16 +74,16 @@ def plot_confusion(cm, title: str, path: Path) -> None:
             if cm[i, j]:
                 ax.text(j, i, str(cm[i, j]), ha="center", va="center", fontsize=8,
                         color="#ffffff" if rate[i, j] > 0.5 else INK)
-    ticks = [f"{d}\n{KOREAN[d]}" for d in range(10)]
+    ticks = [f"{d}\n{ROMAN[d]}" for d in range(10)]
     ax.set_xticks(range(10), ticks)
     ax.set_yticks(range(10), [t.replace("\n", " ") for t in ticks])
-    ax.set_xlabel("예측한 숫자")
-    ax.set_ylabel("실제 숫자")
+    ax.set_xlabel("Predicted digit")
+    ax.set_ylabel("True digit")
     ax.tick_params(length=0)
     for s in ax.spines.values():
         s.set_visible(False)
     cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-    cb.set_label("실제 숫자 중 비율", color=INK2)
+    cb.set_label("Fraction of true digit", color=INK2)
     cb.outline.set_visible(False)
     ax.set_title(title, loc="left", fontsize=11, color=INK)
     fig.savefig(path)
@@ -99,13 +102,13 @@ def plot_per_digit(results: dict[str, dict], path: Path) -> None:
         pd = {int(d): v for d, v in results[tag]["eval"]["per_digit"].items()}
         xs = [d + (k - (len(tags) - 1) / 2) * w for d in range(10)]
         ax.bar(xs, [pd.get(d, 0) * 100 for d in range(10)], width=w - 0.04, color=SERIES_COLOR[tag],
-               label=f"{SERIES_NAME[tag]} ({results[tag]['eval']['acc']:.0%})", zorder=2)
+               label=f"{SERIES_LABEL[tag]} ({results[tag]['eval']['acc']:.0%})", zorder=2)
     ax.axhline(10, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
-    ax.text(10.35, 12, "우연\n10%", ha="center", va="bottom", fontsize=8, color=INK2)
+    ax.text(10.35, 12, "Chance\n10%", ha="center", va="bottom", fontsize=8, color=INK2)
     ax.set_xlim(-0.6, 10.7)
-    ax.set_xticks(range(10), [f"{d} {KOREAN[d]}" for d in range(10)])
+    ax.set_xticks(range(10), [f"{d}\n{ROMAN[d]}" for d in range(10)])
     ax.set_ylim(0, 100)
-    ax.set_ylabel("정확도 (%)")
+    ax.set_ylabel("Accuracy (%)")
     ax.yaxis.grid(True, color=GRID, lw=0.8, zorder=0)
     ax.tick_params(length=0)
     ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(0, 1.18), ncol=len(tags), fontsize=9)
@@ -123,13 +126,13 @@ def plot_history(results: dict[str, dict], path: Path) -> None:
     for tag in tags:
         h = results[tag]["history"]
         ep = [r["epoch"] for r in h]
-        ax.plot(ep, [r["loss"] for r in h], color=SERIES_COLOR[tag], lw=2, label=SERIES_NAME[tag])
+        ax.plot(ep, [r["loss"] for r in h], color=SERIES_COLOR[tag], lw=2, label=SERIES_LABEL[tag])
         unfrozen = [r["epoch"] for r in h if r.get("frontend") == "train"]
         if tag == "olkavs" and unfrozen and unfrozen[0] > 1:
             ax.axvline(unfrozen[0] - 0.5, color=INK2, lw=1, ls=(0, (4, 3)))
-            ax.text(unfrozen[0] - 0.3, ax.get_ylim()[1], "프런트엔드 미세조정 시작", fontsize=8, color=INK2, va="top")
+            ax.text(unfrozen[0] - 0.3, ax.get_ylim()[1], "Front-end unfrozen", fontsize=8, color=INK2, va="top")
     ax.set_xlabel("epoch")
-    ax.set_ylabel("학습 손실")
+    ax.set_ylabel("Training loss")
     ax.yaxis.grid(True, color=GRID, lw=0.8)
     ax.tick_params(length=0)
     ax.legend(frameon=False, fontsize=9)
@@ -166,7 +169,7 @@ def make_report(results_dir: str | Path, probe_path: str | Path | None, out_dir:
     for tag, r in results.items():
         if r.get("eval", {}).get("confusion"):
             p = out / f"confusion_{tag}.png"
-            plot_confusion(r["eval"]["confusion"], f"혼동행렬: {SERIES_NAME[tag]} (정확도 {r['eval']['acc']:.1%})", p)
+            plot_confusion(r["eval"]["confusion"], f"Confusion matrix: {SERIES_LABEL[tag]} (accuracy {r['eval']['acc']:.1%})", p)
             made.append(p)
     for fn, name in ((plot_per_digit, "per_digit.png"), (plot_history, "history.png")):
         fn(results, out / name)
