@@ -20,7 +20,8 @@ class FaceLandmarker:
                 f"{model_path} 가 없습니다. 먼저 `python scripts/download_models.py` 를 실행하세요."
             )
         options = vision.FaceLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path)),
+            # 경로 대신 바이트로 넘긴다: MediaPipe 는 한글 등 비ASCII 경로(Windows 사용자 폴더)를 열지 못한다
+            base_options=BaseOptions(model_asset_buffer=model_path.read_bytes()),
             running_mode=vision.RunningMode.VIDEO if video_mode else vision.RunningMode.IMAGE,
             num_faces=1,
             output_facial_transformation_matrixes=True,
