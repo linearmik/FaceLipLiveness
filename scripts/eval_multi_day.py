@@ -90,7 +90,6 @@ def main() -> None:
     rows = []
     for method in args.methods.split(","):
         print(f"\n[{method}]")
-        print(f"{'등록 조건':<16}{'EER':>7}{'본인 거부율':>11}   화자별 본인 평균 (타인 평균)")
         for cname in all_conds:
             todo = {s: (t, c[cname]) for s, (t, c) in plans.items() if cname in c}
             if not todo:
@@ -106,30 +105,32 @@ def main() -> None:
             for owner, (test, _) in todo.items():
                 score = lambda segs: float(np.mean([model.score(f"{owner}:{x.label}", x).score for x in segs]))
                 g = [score(seg_cache[id(c)]) for c in data[owner][test]["challenge"]]
-                i = []
+                src = defaultdict(list)  # 타인 점수 출처별: 다른 사람 이름 (챌린지) / 이름+조합 (숫자 영상 조합)
                 for other in speakers:
                     if other == owner:
                         continue
                     clips = [c for s in data[other].values() for c in s["challenge"]]
                     if clips:
-                        i += [score(seg_cache[id(c)]) for c in clips]
+                        src[other] += [score(seg_cache[id(c)]) for c in clips]
                     else:
                         pool = {d: [u for s in data[other].values() for u in s["digit"][d]] for d in range(10)}
                         for c in data[owner][test]["challenge"]:
                             ds = list(c.meta["digits"])
                             if all(pool[d] for d in ds):
                                 for _ in range(args.n_impostor):
-                                    i.append(float(np.mean([model.score(f"{owner}:{d}", rng.choice(pool[d])).score
-                                                            for d in ds])))
+                                    src[f"{other}조합"].append(float(np.mean(
+                                        [model.score(f"{owner}:{d}", rng.choice(pool[d])).score for d in ds])))
+                i = [v for vs in src.values() for v in vs]
                 gen += g
                 imp += i
-                per[owner] = (float(np.mean(g)), float(np.mean(i)))
+                per[owner] = (float(np.mean(g)), float(np.mean(i)), eer(g, i)[0], {k: float(np.mean(v)) for k, v in src.items()})
             e, thr = eer(gen, imp)
             frr = float(np.mean(np.array(gen) < thr))
             rows += [{"method": method, "enroll": cname, "speaker": s, "genuine_mean": a, "impostor_mean": b,
-                      "eer_pooled": e, "threshold": thr} for s, (a, b) in per.items()]
-            print(f"{cname:<16}{e:7.1%}{frr:11.0%}   " + "  ".join(f"{s} {a:.2f}({b:.2f})" for s, (a, b) in per.items())
-                  + f"   [본인 {len(gen)}, 타인 {len(imp)}]")
+                      "eer_speaker": es, "eer_pooled": e, "threshold": thr} for s, (a, b, es, _) in per.items()]
+            print(f"{cname}  합친 EER {e:.1%} (본인 {len(gen)}, 타인 {len(imp)})")
+            for s, (a, b, es, by) in per.items():
+                print(f"    {s}  EER {es:5.1%} | 본인 {a:.2f} | 타인 " + ", ".join(f"{k} {v:.2f}" for k, v in by.items()))
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -138,7 +139,7 @@ def main() -> None:
         w.writeheader()
         w.writerows(rows)
     print(f"\n결과: {out / 'summary.csv'}")
-    print("본인 거부율은 EER 임계값 기준. 화자별 본인 평균이 타인 평균보다 확실히 높아야 그 사람은 잘 구별되는 것")
+    print("사람별 EER 이 실제 인증과 같은 기준 (사람마다 따로 판단). 합친 EER 은 사람마다 점수 눈금이 달라 더 나쁘게 나옴")
 
 
 if __name__ == "__main__":
