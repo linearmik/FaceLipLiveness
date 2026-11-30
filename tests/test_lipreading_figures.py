@@ -21,7 +21,7 @@ def test_measure_layers_matches_model_shapes():
     cfg = load_config("lipreading")
     layers = {L["name"]: L for L in measure_layers(cfg)}
     assert layers["2D ResNet-18"]["shape"] == f"{cfg['clip_frames']} × 512"
-    assert layers["Classifier"]["shape"] == "10"
+    assert layers["Classifier"]["shape"] == str(cfg["num_classes"])
     assert layers["2D ResNet-18"]["params"] > 10_000_000
 
 

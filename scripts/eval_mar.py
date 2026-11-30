@@ -1,5 +1,6 @@
 # MAR 폴백(src/lipreading/mar.py) 임계값 조정: 실제 발화 구간 vs 정지 영상(사진 공격 흉내) 구간의 통과율
-# 실제 구간: digit / challenge 발화의 prompt_onsets_sec 마다 [onset + delay, + duration]
+# 실제 구간: word / digit / challenge 발화의 prompt_onsets_sec 마다 [onset + delay, + duration]
+# 구간마다 기대하는 입 열림 횟수는 화면에 띄운 글자(prompt_texts)의 음절 수 (없으면 1음절)
 # 정지 구간: 같은 발화의 입술 랜드마크를 첫 프레임으로 고정하고 작은 떨림만 더한 것
 # 사용: python scripts/eval_mar.py --data data/processed
 from __future__ import annotations
@@ -14,20 +15,24 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src.challenge.viseme import syllables  # noqa: E402
 from src.common.config import load_config  # noqa: E402
 from src.data import build_index  # noqa: E402
 from src.lipreading.mar import DEFAULT_MAR, check_segments, mar_series  # noqa: E402
 
 
-def segments(utt, delay: float) -> list[tuple[int, int]]:
+def segments(utt, delay: float) -> tuple[list[tuple[int, int]], list[int]]:
+    # (구간 프레임 목록, 구간별 음절 수)
     onsets = utt.meta.get("prompt_onsets_sec") or []
     durs = utt.meta.get("prompt_durations_sec") or []
-    out = []
-    for s, d in zip(onsets, durs):
+    texts = utt.meta.get("prompt_texts") or [""] * len(onsets)
+    out, syl = [], []
+    for s, d, text in zip(onsets, durs, texts):
         a, b = int((s + delay) * utt.fps), int((s + delay + d) * utt.fps)
         if b - a >= 3:
             out.append((max(0, a), min(utt.num_frames, b)))
-    return out
+            syl.append(max(1, syllables(text)))
+    return out, syl
 
 
 def main() -> None:
@@ -36,7 +41,7 @@ def main() -> None:
     ap.add_argument("--data", default=str(ROOT / "data/processed"))
     ap.add_argument("--delay", type=float, default=cfg.get("delay_sec", 0.4))
     ap.add_argument("--jitter", type=float, default=0.005, help="정지 영상에 더할 랜드마크 떨림 (정규화 좌표)")
-    ap.add_argument("--out", default=str(ROOT / "results/lipreading/eval_mar.json"))
+    ap.add_argument("--out", default=str(ROOT / "results/lipreading_word/eval_mar.json"))
     args = ap.parse_args()
 
     from src.preprocess.io import load_utterance
@@ -45,7 +50,7 @@ def main() -> None:
     mcfg = {**DEFAULT_MAR, **cfg.get("mar", {})}
     live, static = [], []
     for r in build_index(args.data):
-        if r.utt_type not in ("digit", "challenge"):
+        if r.utt_type not in ("word", "digit", "challenge"):
             continue
         utt = load_utterance(r.path)
         if not utt.is_usable(0.8):
@@ -53,11 +58,11 @@ def main() -> None:
         frozen = np.repeat(utt.lip_lm[utt.valid.argmax()][None], utt.num_frames, 0)
         frozen = frozen + rng.normal(0, args.jitter, frozen.shape).astype(np.float32)
         m_live, m_static = mar_series(utt.lip_lm, utt.valid), mar_series(frozen)
-        spans = segments(utt, args.delay)
-        live += check_segments(m_live, spans, mcfg)
-        static += check_segments(m_static, spans, mcfg)
+        spans, syl = segments(utt, args.delay)
+        live += check_segments(m_live, spans, mcfg, syl)
+        static += check_segments(m_static, spans, mcfg, syl)
     if not live:
-        sys.exit(f"prompt_onsets_sec 가 있는 digit/challenge 발화가 없습니다: {args.data}")
+        sys.exit(f"prompt_onsets_sec 가 있는 word/digit/challenge 발화가 없습니다: {args.data}")
 
     res = {
         "cfg": mcfg, "n_segments": len(live),

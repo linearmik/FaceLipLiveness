@@ -1,6 +1,6 @@
 # ④ 립리딩 폴백: 입 벌림 비율(MAR) 시계열 규칙 판정
-# 학습 모델이 없거나 성능이 부족할 때 1차 방어. 무슨 숫자인지는 맞히지 못하고,
-# "숫자가 뜬 구간마다 한 음절(입 열림-닫힘)을 말했는가"만 본다. 사진/정지 영상, 말하지 않는 영상, 구간이 어긋난 녹화 영상을 거른다
+# 학습 모델이 없거나 성능이 부족할 때 1차 방어. 무슨 단어인지는 맞히지 못하고,
+# "단어가 뜬 구간마다 그 단어 음절 수만큼 입을 열었다 닫았는가"만 본다 (1 ~ 음절 수 + extra_peaks 회). 사진/정지 영상, 말하지 않는 영상, 구간이 어긋난 녹화 영상을 거른다
 # 입력 lip_lm: (T, 40, 2) 정규화 좌표 (입 중심 원점, 눈 거리 1), 인덱스 순서는 preprocess.geometry.LIP_IDX
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import numpy as np
 # LIP_IDX 안에서의 위치: 13 윗입술 안쪽, 14 아랫입술 안쪽, 78 / 308 안쪽 입꼬리
 UPPER_INNER, LOWER_INNER, CORNER_L, CORNER_R = 1, 2, 8, 26
 
-DEFAULT_MAR = {"smooth": 3, "min_range": 0.10, "min_prominence": 0.05, "max_peaks": 2}
+DEFAULT_MAR = {"smooth": 3, "min_range": 0.10, "min_prominence": 0.05, "extra_peaks": 1}
 
 
 def mar_series(lip_lm: np.ndarray, valid: np.ndarray | None = None) -> np.ndarray:
@@ -66,11 +66,12 @@ class MarSegment:
     peak_frames: list[int] = field(default_factory=list)   # 입 열림 위치 (전체 시계열 기준 프레임)
 
 
-def _judge(rng: float, peaks: list[int], c: dict) -> bool:
-    return rng >= c["min_range"] and 1 <= len(peaks) <= c["max_peaks"]
+def _judge(rng: float, peaks: list[int], c: dict, n_syllables: int) -> bool:
+    # 음절이 이어지면 입이 다 닫히지 않아 봉우리가 합쳐질 수 있으므로 아래는 1회만 요구한다
+    return rng >= c["min_range"] and 1 <= len(peaks) <= n_syllables + c["extra_peaks"]
 
 
-def check_segment(mar: np.ndarray, cfg: dict | None = None) -> MarSegment:
+def check_segment(mar: np.ndarray, cfg: dict | None = None, n_syllables: int = 1) -> MarSegment:
     # 잘라 둔 한 구간만으로 판정 (구간 경계에 걸친 열림은 놓칠 수 있어 인증에는 check_segments 를 쓴다)
     c = {**DEFAULT_MAR, **(cfg or {})}
     x = _smooth(np.asarray(mar, dtype=np.float64), int(c["smooth"]))
@@ -78,7 +79,7 @@ def check_segment(mar: np.ndarray, cfg: dict | None = None) -> MarSegment:
         return MarSegment(0.0, 0, False)
     rng = float(x.max() - x.min())
     peaks = find_peaks(x, c["min_prominence"])
-    return MarSegment(rng, len(peaks), _judge(rng, peaks, c), peaks)
+    return MarSegment(rng, len(peaks), _judge(rng, peaks, c, n_syllables), peaks)
 
 
 def mouth_openings(mar: np.ndarray, cfg: dict | None = None) -> list[int]:
@@ -87,14 +88,16 @@ def mouth_openings(mar: np.ndarray, cfg: dict | None = None) -> list[int]:
     return find_peaks(_smooth(np.asarray(mar, dtype=np.float64), int(c["smooth"])), c["min_prominence"])
 
 
-def check_segments(mar: np.ndarray, spans: list[tuple[int, int]], cfg: dict | None = None) -> list[MarSegment]:
-    # 숫자 구간 여러 개: 봉우리는 전체 시계열에서 찾고, 봉우리 위치가 속한 구간에 센다.
+def check_segments(mar: np.ndarray, spans: list[tuple[int, int]], cfg: dict | None = None,
+                   syllables: list[int] | None = None) -> list[MarSegment]:
+    # 단어 구간 여러 개: 봉우리는 전체 시계열에서 찾고, 봉우리 위치가 속한 구간에 센다.
     # 입이 가장 크게 벌어진 순간이 구간 경계 근처여도 놓치지 않는다. spans: [(시작 프레임, 끝 프레임), ...]
+    # syllables: 구간별 단어 음절 수 (없으면 1음절)
     c = {**DEFAULT_MAR, **(cfg or {})}
     x = _smooth(np.asarray(mar, dtype=np.float64), int(c["smooth"]))
     peaks = mouth_openings(mar, c)
     out = []
-    for a, b in spans:
+    for (a, b), n_syl in zip(spans, syllables or [1] * len(spans)):
         a, b = max(0, a), min(len(x), b)
         if b - a < 3:
             out.append(MarSegment(0.0, 0, False))
@@ -102,5 +105,5 @@ def check_segments(mar: np.ndarray, spans: list[tuple[int, int]], cfg: dict | No
         seg = x[a:b]
         rng = float(seg.max() - seg.min())
         mine = [p for p in peaks if a <= p < b]
-        out.append(MarSegment(rng, len(mine), _judge(rng, mine, c), mine))
+        out.append(MarSegment(rng, len(mine), _judge(rng, mine, c, n_syl), mine))
     return out
