@@ -13,10 +13,12 @@ KOREAN = ["공", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"] 
 ROMAN = ["gong", "il", "i", "sam", "sa", "o", "yuk", "chil", "pal", "gu"]   # 그림 (영어)
 
 # 색: 카테고리 슬롯 순서 고정 (모델 비교 순서가 바뀌어도 같은 모델은 같은 색)
-SERIES_COLOR = {"olkavs": "#2a78d6", "scratch": "#eb6834", "probe": "#1baf7a"}
-SERIES_NAME = {"olkavs": "OLKAVS 사전학습 + 미세조정", "scratch": "사전학습 없음", "probe": "OLKAVS 고정 + 선형 (probe)"}
+SERIES_COLOR = {"olkavs": "#2a78d6", "scratch": "#eb6834", "probe": "#1baf7a", "olkavs_av": "#eda100"}
+ORDER = ("probe", "scratch", "olkavs", "olkavs_av")   # 그림/표 순서 (색은 모델에 고정, 순서와 무관)
+SERIES_NAME = {"olkavs": "OLKAVS 사전학습 + 미세조정", "scratch": "사전학습 없음", "probe": "OLKAVS 고정 + 선형 (probe)",
+               "olkavs_av": "OLKAVS 영상+음성"}
 SERIES_LABEL = {"olkavs": "OLKAVS pretrained + fine-tuned", "scratch": "From scratch",
-                "probe": "OLKAVS frozen + linear probe"}   # 그림 범례 (영어)
+                "probe": "OLKAVS frozen + linear probe", "olkavs_av": "OLKAVS audio-visual"}   # 그림 범례 (영어)
 SEQ = ["#fcfcfb", "#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"]
 SURFACE, INK, INK2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
 KOREAN_FONTS = ["Malgun Gothic", "NanumGothic", "AppleGothic", "Noto Sans CJK KR"]
@@ -25,7 +27,7 @@ KOREAN_FONTS = ["Malgun Gothic", "NanumGothic", "AppleGothic", "Noto Sans CJK KR
 def load_results(results_dir: str | Path, probe_path: str | Path | None = None) -> dict[str, dict]:
     # {"olkavs": 학습 결과, "scratch": ..., "probe": probe 결과(가장 좋은 입력 크기의 선형 결과)}
     out = {}
-    for tag in ("olkavs", "scratch"):
+    for tag in ("olkavs", "scratch", "olkavs_av"):
         p = Path(results_dir) / f"train_{tag}.json"
         if p.exists():
             out[tag] = json.loads(p.read_text(encoding="utf-8"))
@@ -93,7 +95,7 @@ def plot_confusion(cm, title: str, path: Path) -> None:
 def plot_per_digit(results: dict[str, dict], path: Path) -> None:
     # 숫자별 정확도, 모델별 막대 묶음 + 우연 수준(10%) 기준선
     plt = _setup()
-    tags = [t for t in ("probe", "scratch", "olkavs") if t in results and "eval" in results[t]]
+    tags = [t for t in ORDER if t in results and "eval" in results[t]]
     if not tags:
         return
     fig, ax = plt.subplots(figsize=(8.4, 3.8))
@@ -119,7 +121,7 @@ def plot_per_digit(results: dict[str, dict], path: Path) -> None:
 def plot_history(results: dict[str, dict], path: Path) -> None:
     # 최종 모델 학습 손실. 점선 = 프런트엔드를 풀기 시작한 epoch
     plt = _setup()
-    tags = [t for t in ("olkavs", "scratch") if results.get(t, {}).get("history")]
+    tags = [t for t in ("olkavs", "olkavs_av", "scratch") if results.get(t, {}).get("history")]
     if not tags:
         return
     fig, ax = plt.subplots(figsize=(7.2, 3.6))
@@ -143,17 +145,17 @@ def plot_history(results: dict[str, dict], path: Path) -> None:
 def summary_markdown(results: dict[str, dict]) -> str:
     # 보고서에 붙일 표: 모델별 정확도, 혼동 쌍 후보
     lines = ["| 모델 | 정확도 | 평가 클립 수 | 혼동 쌍 후보 |", "|---|---|---|---|"]
-    for tag in ("probe", "scratch", "olkavs"):
+    for tag in ORDER:
         e = results.get(tag, {}).get("eval")
         if not e:
             continue
         pairs = ", ".join(f"{KOREAN[a]}/{KOREAN[b]}" for a, b in e.get("confusing_pairs", [])) or "-"
         lines.append(f"| {SERIES_NAME[tag]} | {e['acc']:.1%} | {e['n']} | {pairs} |")
-    lines += ["", "| 숫자 | " + " | ".join(SERIES_NAME[t] for t in ("probe", "scratch", "olkavs") if t in results) + " |",
-              "|---|" + "---|" * sum(t in results for t in ("probe", "scratch", "olkavs"))]
+    lines += ["", "| 숫자 | " + " | ".join(SERIES_NAME[t] for t in ORDER if t in results) + " |",
+              "|---|" + "---|" * sum(t in results for t in ORDER)]
     for d in range(10):
         row = []
-        for t in ("probe", "scratch", "olkavs"):
+        for t in ORDER:
             if t in results:
                 pd = {int(k): v for k, v in results[t].get("eval", {}).get("per_digit", {}).items()}
                 row.append(f"{pd[d]:.0%}" if d in pd else "-")

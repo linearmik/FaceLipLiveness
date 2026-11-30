@@ -55,7 +55,7 @@ def from_webcam(digit: int, cam: int, slot: float):
                 sys.exit(0)
             if key == ord(" "):
                 break
-        frames, ts, onsets = record(cap, [digit], slot, 1.0, 1.0)
+        frames, ts, onsets, _ = record(cap, [digit], slot, 1.0, 1.0)
     finally:
         cap.release()
         cv2.destroyAllWindows()
