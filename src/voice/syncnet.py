@@ -78,11 +78,21 @@ def best_device() -> str:
 
 
 def download_weights(path: str | Path = DEFAULT_WEIGHTS) -> Path:
+    # 임시 파일로 끝까지 받은 뒤 크기를 확인하고 이름을 바꿈 (중간에 끊기면 깨진 파일이 남지 않게)
     path = Path(path)
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        print(f"SyncNet 가중치 내려받는 중: {WEIGHTS_URL}")
-        urllib.request.urlretrieve(WEIGHTS_URL, path)
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    print(f"SyncNet 가중치 내려받는 중: {WEIGHTS_URL}")
+    with urllib.request.urlopen(WEIGHTS_URL) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+    if total and tmp.stat().st_size != total:
+        tmp.unlink(missing_ok=True)
+        raise IOError(f"SyncNet 가중치를 끝까지 받지 못했습니다 ({tmp.stat().st_size if tmp.exists() else 0}/{total} bytes). 다시 실행하세요.")
+    tmp.replace(path)
     return path
 
 
@@ -91,7 +101,10 @@ def load_model(path: str = str(DEFAULT_WEIGHTS), device: str | None = None):
     import torch
     device = device or best_device()
     model = _build()
-    state = torch.load(download_weights(path), map_location="cpu")
+    try:
+        state = torch.load(download_weights(path), map_location="cpu", weights_only=False)
+    except (RuntimeError, EOFError) as e:
+        raise RuntimeError(f"SyncNet 가중치 파일이 깨졌습니다. {path} 를 지우고 다시 실행하세요. ({e})") from e
     own = model.state_dict()
     for k, v in state.items():
         own[k].copy_(v)
