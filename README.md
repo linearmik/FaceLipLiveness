@@ -10,7 +10,7 @@ Face recognition with a random lip-reading challenge for liveness & anti-spoofin
 | 사진, 정지 영상 | ④ 립리딩: 입이 움직이지 않으면 탈락 |
 | 미리 녹화한 영상 재생 | ③ 챌린지: 숫자가 매번 바뀌고 한 번만 쓸 수 있음 |
 | 발화 도중 다른 사람으로 바뀜 | ② 발화 구간의 프레임별 얼굴 유사도 최솟값 확인 |
-| 다른 사람이 입 모양 흉내 | ⑤ 입술 개인화: 입술 움직임 패턴으로 본인 확인 |
+| 다른 사람이 입 모양 흉내 | ⑤ 개인화: 입술 움직임 패턴과 목소리(예정)로 본인 확인 |
 
 ---
 
@@ -22,7 +22,8 @@ flowchart LR
     C[③ 챌린지<br/>랜덤 숫자 생성] -->|숫자를 1초 간격으로 하나씩 표시| A
     B --> D[② 얼굴 인식<br/>FaceScore]
     B --> E[④ 립리딩<br/>LipReadResult]
-    B --> F[⑤ 입술 개인화<br/>PersonalScore]
+    B --> F[⑤ 입술 + 목소리 개인화<br/>PersonalScore]
+    M[마이크 음성] -.->|예정| F
     C --> E
     D --> G[⑥ 점수 융합<br/>Decision + 감사로그]
     E --> G
@@ -31,7 +32,7 @@ flowchart LR
 
 1. **얼굴 확인:** 카메라를 보는 동안 품질 좋은 프레임을 골라 등록된 얼굴과 비교합니다.
 2. **챌린지 발화:** 화면에 숫자 3개가 1초 간격으로 하나씩 뜨고, 사용자는 뜨는 대로 따라 말합니다.
-3. **판정:** 얼굴 점수, 챌린지 숫자를 말했을 확률, 입술 개인화 점수를 합쳐 통과 여부와 거부 사유를 냅니다.
+3. **판정:** 얼굴 점수, 챌린지 숫자를 말했을 확률, 개인화 점수(입술 움직임 + 목소리)를 합쳐 통과 여부와 거부 사유를 냅니다. 목소리 인식이 추가되면 개인화 점수의 비중을 높일 예정입니다.
 
 ---
 
@@ -43,7 +44,7 @@ flowchart LR
 | ② 얼굴 인식 | `src/face/` | 황유림 | ✅ 구현 | InsightFace buffalo_l(ResNet-50) 512차원 임베딩, 등록 / 1:1 검증 / 1:N 식별. 원본 이미지 없이 임베딩만 저장 |
 | ③ 챌린지 | `src/challenge/` | 이현진 | ✅ 완료 | 1회용 uuid, 15초 만료, 같은 숫자 연속 금지, 헷갈리는 숫자 쌍(일/이/칠, 육/구) 분리 |
 | ④ 립리딩 | `src/lipreading/` | 이현진 | 🟡 구현, 학습 중 | OLKAVS 시각 프런트엔드(3D-CNN + ResNet-18) + BiGRU 숫자 분류기. 학습 모델이 없으면 입 벌림(MAR) 규칙으로 대신 판정 |
-| ⑤ 입술 개인화 | `src/personalization/` | 김선형 | ✅ 구현 | v1 DTW, v2 샴 네트워크(1D CNN, triplet loss). GRID 데이터로 화자 단위 교차 검증 |
+| ⑤ 입술 + 목소리 개인화 | `src/personalization/` | 김선형 | ✅ 입술 구현<br/>⏳ 목소리 예정 | 입술: v1 DTW, v2 샴 네트워크(1D CNN, triplet loss). GRID 데이터로 화자 단위 교차 검증<br/>목소리: 챌린지 발화 음성으로 화자 인식을 추가하고, 융합에서 개인화 비중을 높일 예정 |
 | ⑥ 점수 융합 | `src/fusion/` | 황유림 | ⏳ 예정 | 판정 순서와 거부 사유 코드, 가중 결합 점수, SQLite 감사로그 |
 
 공통 자료형(`FrameResult`, `Utterance`, `FaceScore`, `Challenge`, `LipReadResult`, `PersonalScore`, `Decision`)은 `src/common/types.py` 한 파일에 정의되어 있고, 모든 모듈이 이 파일만 import 합니다. 모듈별 입력, 출력 규격은 **[docs/interface.md](docs/interface.md)** 에 있습니다.
@@ -159,7 +160,7 @@ GPU 학습은 [notebooks/train_lipreading_colab.ipynb](notebooks/train_lipreadin
 | `face_min_thr` | 0.35 | 발화 도중 프레임별 얼굴 유사도 최솟값 기준 |
 | `challenge_thr` | 0.50 | 챌린지 숫자를 말했을 확률(기하평균) 기준 |
 | `personal_thr` | 0.50 | 입술 개인화 점수 기준 |
-| `fusion_weights` | 얼굴 0.5, 챌린지 0.3, 개인화 0.2 | 융합 점수 가중치 |
+| `fusion_weights` | 얼굴 0.5, 챌린지 0.3, 개인화 0.2 | 융합 점수 가중치 (목소리 인식 추가 후 개인화 비중을 높여 다시 조정 예정) |
 | `valid_ratio_min` | 0.8 | 얼굴이 잡힌 프레임 비율 하한 |
 
 거부 사유 코드: `FACE_TRACKING_LOST`, `FACE_MISMATCH`, `FACE_SWITCHED`, `CHALLENGE_EXPIRED`, `CHALLENGE_REUSED`, `CHALLENGE_MISMATCH`, `PERSONAL_MISMATCH`
@@ -182,6 +183,6 @@ GPU 학습은 [notebooks/train_lipreading_colab.ipynb](notebooks/train_lipreadin
 
 | 이름 | 담당 |
 |---|---|
-| 김선형 | ① 전처리, ⑤ 입술 개인화, 인터페이스 문서 |
+| 김선형 | ① 전처리, ⑤ 입술 + 목소리 개인화, 인터페이스 문서 |
 | 황유림 | ② 얼굴 인식,  ⑥ 모델 통합, 점수 융합 |
 | 이현진 | ③ 챌린지, ④ 립리딩 |
