@@ -200,7 +200,7 @@ def consume(challenge_id: str) -> Challenge   # 한 번 쓰면 재사용 불가 
 > 아래 수정 가능. 입력(`Utterance` .npz의 `roi`, `prompt_onsets_sec`)은 확정.
 
 ```python
-def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
+def predict(utt: Utterance, challenge: Challenge, t0: float, audio: AudioTrack | None = None) -> LipReadResult
 ```
 
 | `LipReadResult` 필드 | 설명 |
@@ -215,8 +215,13 @@ def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
 - 구간: 숫자 i 는 `t0 + i*slot_sec` 에 표시되므로 `[t0 + i*slot_sec + delay_sec, + slot_sec]` (마지막 숫자는 `tail_sec` 추가). 지연은 `configs/lipreading.yaml` 최상위 `delay_sec`(학습 클립도 같은 값으로 자름), 꼬리는 `predict.tail_sec`.
 - 구간 클립 길이: 25 fps 기준 **29프레임** (LRW와 동일). 구간 중앙을 기준으로 자르고, 영상 밖은 양 끝 프레임으로 채운다.
 - 판정은 "무엇을 말했나 맞히기"보다 **"챌린지 숫자를 말했을 확률"(`challenge_score`)** 을 우선 사용한다.
-- 폴백: `predict.checkpoint` 가 없으면 MAR(세로 벌림/가로 폭) 시계열로 구간마다 입 열림이 1~`max_peaks`번이고 변화폭이 `min_range` 이상인지 본다. 숫자는 구분하지 못하므로 `challenge_score` = 통과 구간 비율. 사진/정지 영상, 말하지 않는 영상, 구간이 어긋난 재생 영상을 거르는 1차 방어.
+- 폴백: `predict.checkpoints` 가 하나도 없으면 MAR(세로 벌림/가로 폭) 시계열로 구간마다 입 열림이 1~`max_peaks`번이고 변화폭이 `min_range` 이상인지 본다. 숫자는 구분하지 못하므로 `challenge_score` = 통과 구간 비율. 사진/정지 영상, 말하지 않는 영상, 구간이 어긋난 재생 영상을 거르는 1차 방어.
 - `predict` 는 `NotImplementedError` 를 내지 않는다 (모델이 없으면 폴백).
+- 음성 (선택, `src/lipreading/audio.py`): `audio` 는 영상 0초에 맞춘 `AudioTrack(samples, sr)`. 공용 `Utterance` 에는 넣지 않고 립리딩 안에서만 다룬다.
+  - 모델: 시각 프런트엔드(OLKAVS `multiview_lip.pt`) + 오디오 프런트엔드(OLKAVS `audio_visual.pt` 의 `encoder.audio_model.front`, 14.4 kHz 원본 파형 → 30 fps 512차원)를 25 fps 로 맞춰 이어 붙인 뒤 BiGRU. `configs/lipreading.yaml` `audio.enabled`.
+  - 음성을 안 주면 음성 자리를 0 으로 채워 영상만으로 판정한다 (학습 때 음성을 일부러 지우는 modality dropout 으로 대비). 통합 인증(`src/auth`)은 지금처럼 `predict(utt, challenge, t0)` 로 불러도 된다.
+  - MAR 폴백에 음성을 주면 숫자 구간마다 목소리도 있어야 통과 (`mar.require_voice`). 입만 움직이고 소리가 없는 영상을 거른다.
+  - 학습 데이터 약속: 녹화 `<이름>.mp4` 옆 `<이름>.wav` (16bit PCM, 0번 샘플 = 영상 첫 프레임). **지금 녹화 도구(`record_session.py`)는 음성을 저장하지 않으므로**, 음성으로 학습하려면 녹화 도구에 마이크 녹음 추가가 필요하다 (`src/lipreading/mic.py` 의 `MicRecorder` 를 쓰면 영상 프레임과 같은 시계로 자를 수 있다).
 
 ---
 

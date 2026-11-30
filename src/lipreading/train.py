@@ -23,8 +23,16 @@ def _optimizer(model: LipDigitNet, cfg: dict, with_frontend: bool) -> torch.opti
     t = cfg["train"]
     groups = [{"params": list(model.gru.parameters()) + list(model.head.parameters()), "lr": t["lr"]}]
     if with_frontend:
-        groups.append({"params": model.frontend.parameters(), "lr": t["lr"] * t["frontend_lr_scale"]})
+        fe = [p for m in model.frontends() for p in m.parameters()]
+        groups.append({"params": fe, "lr": t["lr"] * t["frontend_lr_scale"]})
     return torch.optim.AdamW(groups, weight_decay=t["weight_decay"])
+
+
+def _forward(model: LipDigitNet, x, a, has_a, device: str) -> torch.Tensor:
+    # 음성을 쓰는 모델이면 음성과 "음성 있음" 표시를 함께 넘긴다
+    if model.uses_audio:
+        return model(x.to(device), a.to(device), has_a.to(device))
+    return model(x.to(device))
 
 
 @torch.no_grad()
@@ -32,7 +40,7 @@ def predict_samples(model: LipDigitNet, samples: list[DigitSample], cfg: dict, d
     # (N, 10) 소프트맥스 확률
     model.eval()
     loader = DataLoader(DigitClipDataset(samples, False, cfg), batch_size=cfg["train"]["batch_size"])
-    out = [torch.softmax(model(x.to(device)), dim=1).cpu() for x, _ in loader]
+    out = [torch.softmax(_forward(model, x, a, has_a, device), dim=1).cpu() for x, a, has_a, _ in loader]
     return torch.cat(out).numpy() if out else np.zeros((0, cfg["num_classes"]))
 
 
@@ -53,10 +61,10 @@ def fit(train: list[DigitSample], val: list[DigitSample], cfg: dict, device: str
         model.train()
         set_frontend_trainable(model, unfreeze)
         t0, total, n = time.time(), 0.0, 0
-        for x, y in loader:
-            x, y = x.to(device), y.to(device)
+        for x, a, has_a, y in loader:
+            y = y.to(device)
             opt.zero_grad()
-            loss = loss_fn(model(x), y)
+            loss = loss_fn(_forward(model, x, a, has_a, device), y)
             loss.backward()
             opt.step()
             total, n = total + loss.item() * len(y), n + len(y)
@@ -84,23 +92,28 @@ def _report(samples: list[DigitSample], probs: np.ndarray, cfg: dict) -> dict:
 
 
 def train(cfg: dict | None = None, data: str | Path | None = None, pretrained: bool = True,
-          log=print) -> dict:
+          log=print, raw: str | Path | None = None) -> dict:
     # split.mode = loso: 화자 하나씩 빼서 평가 후, 전체 화자로 최종 모델 학습
     # split.mode = speaker: train/val/test 화자 분리, val 로 best epoch 선택, test 로 최종 평가
     cfg = cfg or load_config("lipreading")
     set_seed(cfg["seed"])
     device = resolve_device(cfg["train"].get("device", "auto"))
     records = build_index(data, utt_type="digit") if data else build_index(utt_type="digit")
-    samples, skipped = load_samples(records, cfg["train"]["min_valid"])
+    use_audio = bool(cfg.get("audio", {}).get("enabled", False))
+    raw_root = (raw or ROOT / "data/raw") if use_audio else None
+    samples, skipped = load_samples(records, cfg["train"]["min_valid"], raw_root)
     speakers = sorted({s.speaker_id for s in samples})
     if not samples:
         raise RuntimeError("학습할 숫자 발화(digit_<0~9>_r<회차>.npz)가 없습니다.")
-    log(f"클립 {len(samples)}개 (제외 {skipped}), 화자 {len(speakers)}명 {speakers}, device={device}")
+    n_audio = sum(s.audio is not None for s in samples)
+    log(f"클립 {len(samples)}개 (제외 {skipped}), 화자 {len(speakers)}명 {speakers}, device={device}, "
+        f"음성 {'사용' if use_audio else '미사용'} ({n_audio}/{len(samples)}개에 .wav 있음)")
 
     out_dir = ROOT / cfg["results_dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
-    tag = "olkavs" if pretrained else "scratch"
-    result: dict = {"tag": tag, "speakers": speakers, "mode": cfg["split"]["mode"]}
+    tag = ("olkavs" if pretrained else "scratch") + ("_av" if use_audio else "")
+    result: dict = {"tag": tag, "speakers": speakers, "mode": cfg["split"]["mode"], "audio": use_audio,
+                    "n_audio": n_audio}
 
     if cfg["split"]["mode"] == "loso" and len(speakers) >= 2:
         probs = np.zeros((len(samples), cfg["num_classes"]))
@@ -126,7 +139,7 @@ def train(cfg: dict | None = None, data: str | Path | None = None, pretrained: b
     result["history"] = history
     ckpt = ROOT / cfg["checkpoint_dir"] / f"lipreading_{tag}.pt"
     save_checkpoint(ckpt, final, cfg, {"speakers": speakers, "eval": result.get("eval")})
-    result["checkpoint"] = str(ckpt.relative_to(ROOT))
+    result["checkpoint"] = str(ckpt.relative_to(ROOT) if ckpt.is_relative_to(ROOT) else ckpt)
     (out_dir / f"train_{tag}.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     if "eval" in result:
         e = result["eval"]

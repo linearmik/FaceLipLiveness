@@ -34,8 +34,15 @@ confusion_pair_rate: 0.15      # 혼동행렬에서 (i->j + j->i) / (i,j 샘플 
 pretrained:                    # OLKAVS 공개 가중치 중 시각 프런트엔드(encoder.front.*)만 사용
   path: models/olkavs/multiview_lip.pt   # git 제외, 라이선스 미명시라 저장소에 올리지 않는다
   front_dim: 512
+audio:                         # 음성 함께 사용 (src/lipreading/audio.py). 녹화 <이름>.mp4 옆 <이름>.wav (0번 샘플 = 영상 첫 프레임)
+  enabled: true
+  path: models/olkavs/audio_visual.pt    # OLKAVS 영상+음성 모델 중 오디오 프런트엔드(encoder.audio_model.front.*)만 사용, git 제외
+  modality_dropout: 0.3        # 학습 중 음성을 지우는 확률 -> 음성이 없을 때(통합 인증, 기존 녹화)도 동작
+  visual_dropout: 0.1          # 학습 중 영상을 지우는 확률 -> 음성에만 기대지 않게
 predict:                       # 인증 시 립리딩 (src/lipreading/predict.py)
-  checkpoint: models/lipreading/lipreading_olkavs.pt   # 없으면 아래 MAR 규칙 판정으로 대신한다
+  checkpoints:                  # 앞에서부터 있는 파일을 사용, 하나도 없으면 아래 MAR 규칙 판정으로 대신한다
+    - models/lipreading/lipreading_olkavs_av.pt   # 영상+음성 (audio.enabled 로 학습)
+    - models/lipreading/lipreading_olkavs.pt      # 영상만
   use_model: true             # 반응 지연은 최상위 delay_sec (학습 클립과 공통)
   tail_sec: 0.5                # 마지막 숫자 구간에 더하는 꼬리
 mar:                           # 폴백 규칙 (src/lipreading/mar.py), 임시값: scripts/eval_mar.py 로 조정
@@ -43,3 +50,5 @@ mar:                           # 폴백 규칙 (src/lipreading/mar.py), 임시�
   min_range: 0.10              # 구간 안 MAR 변화폭 최소 (정지 사진/말 안 함 거르기)
   min_prominence: 0.05         # 입 열림 한 번으로 셀 최소 높이
   max_peaks: 2                 # 단음절 숫자인데 이보다 많이 열리면 다른 말을 한 것으로 본다
+  require_voice: true          # 음성이 주어지면 숫자 구간마다 목소리도 있어야 통과
+  voice_ratio: 4.0             # 구간 최대 에너지 >= 녹음 배경 소음(하위 20%) x 이 값이면 목소리 있음

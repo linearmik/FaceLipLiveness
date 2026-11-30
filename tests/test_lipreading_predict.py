@@ -126,7 +126,7 @@ def test_mar_predict_rejects_missing_syllables():
 def test_predict_uses_given_classifier(monkeypatch):
     seen = {}
 
-    def fake(clips):
+    def fake(clips, audio_clips=None):
         seen["n"] = len(clips)
         return np.eye(10)[[3, 7, 1]]
 

@@ -19,13 +19,19 @@ def extract_clip(utt: Utterance, n_frames: int = CLIP_FRAMES, shift: int = 0) ->
 
 def clip_indices(utt: Utterance, n_frames: int = CLIP_FRAMES, shift: int = 0) -> np.ndarray:
     # extract_clip 이 고르는 프레임 번호 (그림에서 원본 시각/랜드마크를 맞출 때 사용)
+    start = clip_start(utt, n_frames, shift)
+    return np.clip(np.arange(start, start + n_frames), 0, utt.num_frames - 1)
+
+
+def clip_start(utt: Utterance, n_frames: int = CLIP_FRAMES, shift: int = 0) -> int:
+    # 클립 첫 프레임 번호 (영상 범위 밖이면 음수/초과 그대로). 음성 구간을 같은 시각으로 자를 때 사용
     onsets = utt.meta.get("prompt_onsets_sec")
     durs = utt.meta.get("prompt_durations_sec")
     if onsets and durs:
         center = (onsets[0] + durs[0] / 2) * utt.fps
     else:
         center = utt.num_frames / 2
-    return _indices_around(center + shift, n_frames, utt.num_frames)
+    return int(round(center + shift - n_frames / 2))
 
 
 def _indices_around(center: float, n_frames: int, total: int) -> np.ndarray:

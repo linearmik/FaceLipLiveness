@@ -57,8 +57,9 @@ def test_dataset_train_and_eval_shapes():
     ds_tr = DigitClipDataset([sample(3)], True, cfg)
     ds_ev = DigitClipDataset([sample(3)], False, cfg)
     for ds in (ds_tr, ds_ev):
-        x, y = ds[0]
+        x, a, has_a, y = ds[0]
         assert x.shape == (3, 8, 40, 40) and y == 3
+        assert a.shape == (1, round(8 / 25 * 14400)) and not has_a   # 음성 없는 표본은 0 텐서
     # 평가 입력은 증강이 없으므로 항상 같아야 한다
     assert torch.equal(ds_ev[0][0], ds_ev[0][0])
 
