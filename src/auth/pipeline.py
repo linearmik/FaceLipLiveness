@@ -76,6 +76,16 @@ class Authenticator:
                 self.personal.enroll(f"{user_id}:{d}", utts)
         self.personal.save(self.templates_path)
 
+    def sync(self, utt: Utterance, frames: list[FrameResult], audio: np.ndarray, sr: int, offset: float,
+             start_sec: float) -> float:
+        c = self.sync_cfg
+        if c.get("method", "envelope") == "syncnet":
+            from src.voice.syncnet import crops_array, sync_offset_conf
+            return sync_offset_conf(crops_array(frames), audio, sr, offset, int(start_sec * utt.fps))[0]
+        lr = c.get("lag_range")
+        return sync_score(utt.lip_lm, utt.valid, utt.fps, audio, sr, offset, start_sec, c.get("max_lag_frames", 5),
+                          c.get("mode", "level"), lag_range=tuple(lr) if lr else None)[0]
+
     def speech_audio(self, audio: np.ndarray, sr: int, offset: float, onsets: list[float]) -> np.ndarray:
         return crop(audio, sr, offset, max(0.0, onsets[0] - self.voice_cfg.get("lead_sec", 0.2)))
 
@@ -116,8 +126,7 @@ class Authenticator:
                 speech = self.speech_audio(audio, sr, audio_offset, onsets)
                 personal = self.personal.score(user_id, speech)
                 start = max(0.0, onsets[0] - self.voice_cfg.get("lead_sec", 0.2))
-                sync, _ = sync_score(utt.lip_lm, utt.valid, utt.fps, audio, sr, audio_offset, start,
-                                     self.sync_cfg.get("max_lag_frames", 5))
+                sync = self.sync(utt, frames, audio, sr, audio_offset, start)
                 samples, keys = [speech], [user_id]
         else:
             segments = split_challenge(utt, challenge.words, onsets, durations, self.tail_sec, self.delay_sec)

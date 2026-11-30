@@ -8,7 +8,10 @@ voice:
   trim: true                   # 조용한 부분 잘라내고 임베딩
   lead_sec: 0.2                # 첫 숫자가 뜨기 이 시간 전부터 소리 사용
 sync:
-  max_lag_frames: 5            # 입과 소리가 이만큼(25fps 기준) 어긋나도 허용
+  method: envelope             # envelope (입 벌림과 소리 크기 상관) | syncnet (학습된 모델, 확신도). thresholds.yaml sync_thr 를 방법에 맞게
+  max_lag_frames: 5            # envelope: 입과 소리가 이만큼(25fps 기준) 어긋나도 허용
+  mode: delta                  # envelope: level | delta (변화량끼리, 우리 데이터에서 조금 나음)
+  lag_range: [-4, 1]           # envelope: 허용 어긋남 범위 (소리가 입보다 조금 앞서는 게 보통)
 dtw:
   band: 0.3
   feat: pos                    # pos | posvel (좌표 + 변화량, 샴 체크포인트로 표준화)

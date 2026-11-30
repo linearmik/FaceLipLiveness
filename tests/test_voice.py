@@ -109,3 +109,17 @@ def test_trim_and_chunked_enroll():
     p = VoicePersonalizer(fake_embed, chunk_sec=3.0)
     p.enroll("A", clips)
     assert p.n_base["A"] == 2 and p.clips["A"].shape[0] == 2
+
+
+def test_syncnet_shapes_without_weights():
+    pytest.importorskip("torch")
+    pytest.importorskip("python_speech_features")
+    from src.voice import syncnet as sn
+    m = sn._build().eval()
+    rng = np.random.default_rng(0)
+    crops = rng.integers(0, 255, (30, 224, 224, 3)).astype(np.uint8)
+    lip, aud = sn.lip_feats(crops, m), sn.aud_feats(tone(200, 1.5), SR, 0.0, len(crops), m)
+    assert lip.shape[1] == aud.shape[1] == 1024 and len(lip) == 26
+    conf, off = sn.conf_from_feats(lip, aud)
+    assert conf >= 0 and -15 <= off <= 15
+    assert sn.face_crop(np.zeros((480, 640, 3), np.uint8), np.array([200, 100, 400, 350])).shape == (224, 224, 3)

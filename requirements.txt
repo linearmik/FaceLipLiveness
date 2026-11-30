@@ -10,3 +10,4 @@ insightface>=0.7
 onnxruntime>=1.16
 speechbrain>=1.0
 sounddevice>=0.4
+python_speech_features>=0.6

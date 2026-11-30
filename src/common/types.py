@@ -21,6 +21,7 @@ class FrameResult:
     aligned_face: np.ndarray | None = None  # (112, 112, 3) BGR
     lip_roi: np.ndarray | None = None       # (96, 96) gray
     lip_lm: np.ndarray | None = None        # (40, 2) 정규화 좌표
+    sync_crop: np.ndarray | None = None     # (224, 224, 3) BGR 얼굴, SyncNet 입-소리 동기 검사용 (요청할 때만)
 
 
 @dataclass

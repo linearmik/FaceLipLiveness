@@ -18,6 +18,11 @@ from src.preprocess import process_video_full  # noqa: E402
 from src.voice import SR, MicRecorder, clip_audio  # noqa: E402
 
 
+def _use_syncnet() -> bool:
+    from src.common.config import load_config
+    return load_config("personalization").get("sync", {}).get("method") == "syncnet"
+
+
 def from_video(path: Path, user: str):
     side = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     if side.get("utt_type") != "challenge":
@@ -25,7 +30,7 @@ def from_video(path: Path, user: str):
     words = side.get("words", side.get("digits"))  # 예전 숫자 챌린지 녹화도 읽음
     ch = Challenge(challenge_id=f"file:{path.name}", words=list(words), text=side.get("text", ""),
                    slot_sec=side.get("slot_sec", 1.0), created_at=0.0, expires_at=float("inf"))
-    utt, frames = process_video_full(path, "challenge", side["label"], user, meta=side)
+    utt, frames = process_video_full(path, "challenge", side["label"], user, meta=side, sync_crops=_use_syncnet())
     snd = clip_audio(path, side)
     return utt, frames, ch, side["prompt_onsets_sec"], side["prompt_durations_sec"], None, snd
 
@@ -69,7 +74,7 @@ def from_webcam(args, user: str):
     with tempfile.TemporaryDirectory() as tmp:  # 인증 영상은 저장하지 않음
         path = Path(tmp) / "auth.mp4"
         rs.save_clip(path, frames, ts, item, onsets, SimpleNamespace(lead_sec=args.lead_sec, slot_sec=args.slot_sec))
-        utt, fr = process_video_full(path, "challenge", item.label, user,
+        utt, fr = process_video_full(path, "challenge", item.label, user, sync_crops=_use_syncnet(),
                                      meta=json.loads(path.with_suffix(".json").read_text(encoding="utf-8")))
     snd = (audio, SR, float(offset or 0.0)) if audio is not None and len(audio) else None
     return utt, fr, ch_consumed or ch, onsets, [args.slot_sec] * len(ch.words), err, snd
