@@ -1,4 +1,4 @@
-# 사용자 등록: 숫자 녹화 영상으로 얼굴 템플릿 + 숫자별 입술 템플릿 생성 (여러 세션을 주면 여러 날 등록)
+# 사용자 등록: 숫자 녹화 영상으로 얼굴 템플릿 + 개인화 템플릿 (목소리 또는 숫자별 입술), 여러 세션을 주면 여러 날 등록
 from __future__ import annotations
 
 import argparse
@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from src.auth import Authenticator  # noqa: E402
 from src.preprocess import load_utterance, process_video_full, select_quality_frames  # noqa: E402
 from src.preprocess.landmarker import FaceLandmarker  # noqa: E402
+from src.voice import clip_audio  # noqa: E402
 
 
 def main() -> None:
@@ -27,18 +28,30 @@ def main() -> None:
 
     user_dir = Path(args.processed) / args.user
     sessions = args.sessions.split(",") if args.sessions else sorted(p.name for p in user_dir.iterdir() if p.is_dir())
-    digit_utts: dict[int, list] = defaultdict(list)
+    picked: list[tuple[Path, object]] = []
     for sess in sessions:
-        per: dict[int, list] = defaultdict(list)
+        per: dict[int, int] = defaultdict(int)
         for p in sorted((user_dir / sess).glob("digit_*.npz")):
             u = load_utterance(p)
-            if u.is_usable(args.min_valid) and u.label.isdigit() and len(per[int(u.label)]) < args.per_digit:
-                per[int(u.label)].append(u)
-        for d, us in per.items():
-            digit_utts[d] += us
-    missing = [d for d in range(10) if len(digit_utts[d]) < 2]
-    if missing:
-        sys.exit(f"숫자 {missing} 의 등록 발화가 2개 미만입니다 ({user_dir}, 세션 {sessions}).")
+            if u.is_usable(args.min_valid) and u.label.isdigit() and per[int(u.label)] < args.per_digit:
+                per[int(u.label)] += 1
+                picked.append((p, u))
+
+    auth = Authenticator()
+    digit_utts, audios = defaultdict(list), []
+    for p, u in picked:
+        digit_utts[int(u.label)].append(u)
+        if auth.is_voice:
+            a = clip_audio(p, u.meta)
+            if a is not None:
+                x, sr, off = a
+                audios.append(auth.speech_audio(x, sr, off, u.meta.get("prompt_onsets_sec") or [0.0]))
+    if auth.is_voice and not audios:
+        sys.exit(f"소리(.wav)가 있는 숫자 영상이 없습니다 ({user_dir}). 소리를 녹음하는 새 녹화 도구로 다시 찍어 주세요.")
+    if not auth.is_voice:
+        missing = [d for d in range(10) if len(digit_utts[d]) < 2]
+        if missing:
+            sys.exit(f"숫자 {missing} 의 등록 발화가 2개 미만입니다 ({user_dir}, 세션 {sessions}).")
 
     videos = [v for s in sessions for v in sorted((Path(args.raw) / args.user / s).glob("digit_*.mp4"))]
     step = max(1, len(videos) // max(1, args.face_videos))
@@ -53,11 +66,11 @@ def main() -> None:
     if not faces:
         sys.exit(f"얼굴 프레임을 찾지 못했습니다: {Path(args.raw) / args.user}")
 
-    auth = Authenticator()
-    auth.enroll(args.user, digit_utts, faces)
-    print(f"{args.user} 등록 완료: 세션 {', '.join(sessions)}, 숫자당 입술 템플릿 "
-          f"{min(map(len, digit_utts.values()))}~{max(map(len, digit_utts.values()))}개, 얼굴 프레임 {len(faces)}장")
-    print(f"입술 템플릿: {auth.templates_path}  (방법: {auth.lip.method})")
+    auth.enroll(args.user, faces, digit_utts=digit_utts, audios=audios)
+    what = f"목소리 {len(audios)}개 ({sum(len(a) for a in audios) / 16000:.0f}초)" if auth.is_voice else \
+        f"숫자당 입술 {min(map(len, digit_utts.values()))}~{max(map(len, digit_utts.values()))}개"
+    print(f"{args.user} 등록 완료: 세션 {', '.join(sessions)}, {what}, 얼굴 프레임 {len(faces)}장")
+    print(f"개인화 템플릿: {auth.templates_path}  (방법: {auth.personal.method})")
 
 
 if __name__ == "__main__":

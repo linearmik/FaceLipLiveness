@@ -14,6 +14,7 @@ from src.common.config import ROOT, load_config, load_thresholds
 from src.common.types import Decision, FrameResult, PersonalScore, Utterance
 from src.personalization import load_default_personalizer
 from src.preprocess import select_quality_frames
+from src.voice import crop, sync_score
 
 CHALLENGE_ERRORS = {ChallengeExpiredError: "CHALLENGE_EXPIRED", ChallengeReusedError: "CHALLENGE_REUSED",
                     ChallengeNotFoundError: "CHALLENGE_NOT_FOUND"}
@@ -41,69 +42,96 @@ def face_samples(frames: list[FrameResult], face_cfg: dict, fps: float = 25.0) -
 
 
 class Authenticator:
-    def __init__(self, personalizer=None, templates_path: str | Path = ROOT / "data/enrolled/lip.npz",
+    # 개인화 = configs/personalization.yaml 의 model (기본 voice). 입술 방법(dtw 등)은 1차 시도로 남겨 둠
+    def __init__(self, personalizer=None, templates_path: str | Path | None = None,
                  audit_path: str | Path = ROOT / "data/enrolled/audit.sqlite",
                  delay_sec: float | None = None, tail_sec: float | None = None):
         cfg = load_config("personalization")
         self.thr = load_thresholds()
         self.face_cfg = load_config("face")
         self.update_cfg = cfg.get("update", {})
-        self.lip = personalizer or load_default_personalizer()
-        self.templates_path = Path(templates_path)
+        self.voice_cfg, self.sync_cfg = cfg.get("voice", {}), cfg.get("sync", {})
+        self.personal = personalizer or load_default_personalizer()
+        self.is_voice = self.personal.method == "voice"
+        name = "voice.npz" if self.is_voice else "lip.npz"
+        self.templates_path = Path(templates_path) if templates_path else ROOT / "data/enrolled" / name
         self.audit_path = Path(audit_path)
         seg = cfg.get("segment", {})
         self.delay_sec = seg.get("delay_sec", 0.4) if delay_sec is None else delay_sec
         self.tail_sec = seg.get("tail_sec", 1.0) if tail_sec is None else tail_sec
         try:
-            self.lip.load_templates(self.templates_path)
+            self.personal.load_templates(self.templates_path)
         except FileNotFoundError:
             pass
 
-    def enroll(self, user_id: str, digit_utts: dict[int, list[Utterance]], faces: list[np.ndarray]) -> None:
+    def enroll(self, user_id: str, faces: list[np.ndarray], digit_utts: dict[int, list[Utterance]] | None = None,
+               audios: list[np.ndarray] | None = None) -> None:
         from src import face
         if faces:
             face.enroll(user_id, faces)
-        for d, utts in sorted(digit_utts.items()):
-            self.lip.enroll(f"{user_id}:{d}", utts)
-        self.lip.save(self.templates_path)
+        if self.is_voice:
+            self.personal.enroll(user_id, audios or [])
+        else:
+            for d, utts in sorted((digit_utts or {}).items()):
+                self.personal.enroll(f"{user_id}:{d}", utts)
+        self.personal.save(self.templates_path)
 
-    def personal_score(self, user_id: str, segments: list[Utterance]) -> tuple[PersonalScore, list[PersonalScore]]:
-        per = [self.lip.score(f"{user_id}:{s.label}", s) for s in segments]
+    def speech_audio(self, audio: np.ndarray, sr: int, offset: float, onsets: list[float]) -> np.ndarray:
+        return crop(audio, sr, offset, max(0.0, onsets[0] - self.voice_cfg.get("lead_sec", 0.2)))
+
+    def lip_personal_score(self, user_id: str, segments: list[Utterance]) -> tuple[PersonalScore, list[float]]:
+        per = [self.personal.score(f"{user_id}:{s.label}", s) for s in segments]
         s = float(np.mean([p.score for p in per]))
         return PersonalScore(user_id=user_id, distance=float(np.mean([p.distance for p in per])), score=s,
-                             passed=s >= self.thr.personal_thr, method=self.lip.method), per
+                             passed=s >= self.thr.personal_thr, method=self.personal.method), [p.score for p in per]
 
-    def _maybe_update(self, user_id: str, d: Decision, segments: list[Utterance]) -> bool:
+    def _maybe_update(self, user_id: str, d: Decision, samples: list, keys: list[str]) -> bool:
         u = self.update_cfg
-        if not (d.accepted and u.get("enabled", False) and hasattr(self.lip, "add_templates")):
+        if not (d.accepted and u.get("enabled", False) and hasattr(self.personal, "add_templates")):
             return False
         if d.scores["face"] < self.thr.face_thr + u.get("face_margin", 0.1):
             return False
         if d.scores["personal"] < self.thr.personal_thr + u.get("personal_margin", 0.1):
             return False
+        cap = u.get("max_templates", 10) * (4 if self.is_voice else 1)
         try:
-            for s in segments:
-                self.lip.add_templates(f"{user_id}:{s.label}", [s], u.get("max_templates", 10))
+            for k, x in zip(keys, samples):
+                self.personal.add_templates(k, [x], cap)
         except ValueError:
             return False
-        self.lip.save(self.templates_path)
+        self.personal.save(self.templates_path)
         return True
 
     def authenticate(self, user_id: str, utt: Utterance, frames: list[FrameResult], challenge: Challenge,
                      onsets: list[float], durations: list[float], challenge_error: str | None = None,
-                     update: bool = True) -> tuple[Decision, bool]:
+                     update: bool = True, audio: np.ndarray | None = None, sr: int = 16000,
+                     audio_offset: float = 0.0) -> tuple[Decision, bool]:
         from src import face
         faces = face_samples(frames, self.face_cfg, utt.fps)
         face_score = face.verify(user_id, faces) if faces else None
-        segments = split_challenge(utt, challenge.digits, onsets, durations, self.tail_sec, self.delay_sec)
-        personal, per = self.personal_score(user_id, segments)
+        sync, per, samples, keys = None, [], [], []
+        if self.is_voice:
+            personal = None
+            if audio is not None and len(audio):
+                speech = self.speech_audio(audio, sr, audio_offset, onsets)
+                personal = self.personal.score(user_id, speech)
+                start = max(0.0, onsets[0] - self.voice_cfg.get("lead_sec", 0.2))
+                sync, _ = sync_score(utt.lip_lm, utt.valid, utt.fps, audio, sr, audio_offset, start,
+                                     self.sync_cfg.get("max_lag_frames", 5))
+                samples, keys = [speech], [user_id]
+        else:
+            segments = split_challenge(utt, challenge.digits, onsets, durations, self.tail_sec, self.delay_sec)
+            personal, per = self.lip_personal_score(user_id, segments)
+            samples, keys = segments, [f"{user_id}:{x.label}" for x in segments]
         try:
             from src.lipreading import predict
             lip = predict(utt, challenge, onsets[0])
         except NotImplementedError:
             lip = None  # 립리딩 모델 연결 전
-        d = decide(face_score, lip, personal, self.thr, utt.valid_ratio, challenge_error)
-        d.scores["personal_per_digit"] = [p.score for p in per]
-        updated = update and self._maybe_update(user_id, d, segments)
+        d = decide(face_score, lip, personal, self.thr, utt.valid_ratio, challenge_error,
+                   sync if self.is_voice else None, require_sync=self.is_voice)
+        if per:
+            d.scores["personal_per_digit"] = per
+        updated = update and personal is not None and self._maybe_update(user_id, d, samples, keys)
         log_decision(self.audit_path, user_id, challenge.challenge_id, d, updated)
         return d, updated

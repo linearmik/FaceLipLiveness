@@ -292,6 +292,17 @@ decision, updated = auth.authenticate(user_id, utt, frames, challenge, onsets, d
   - 인증 `python scripts/authenticate.py --user S001 --webcam` 또는 `--video data/raw/S001/<세션>/challenge_372_r1.mp4 --no-update`. 웹캠 인증 영상은 임시 폴더에만 두고 지운다.
   - 챌린지 영상 평가 `python scripts/eval_challenge_clips.py` → 숫자 1개 영상으로 등록, 이어 말한 챌린지 영상으로 채점, 반응 지연별 EER.
 
+## 7.5 개인화 v3: 목소리 + 입-소리 동기 (`src/voice/`) 확정 (평가 전)
+
+입술 개인화는 같은 날 평균 EER 3.9%였지만 처음 보는 날 약 20%로 떨어져(7.3, 팀 3명 평가), 개인화를 **목소리**로 바꾸고 입술은 **입-소리 동기 검사**(라이브니스)에 쓴다. 입술 방법은 `configs/personalization.yaml`의 `model`을 `dtw`/`ensemble`로 바꾸면 그대로 쓸 수 있다.
+
+- 녹음: `record_session.py`와 `authenticate.py --webcam`이 영상과 함께 16kHz 모노 `.wav`를 저장(`--no-audio`로 끔). `.json`에 `audio_sr`, `audio_offset_sec`(소리 시작 시각 - 영상 첫 프레임 시각). 전처리 시 `.wav`를 `data/processed`에 같이 복사.
+- 목소리 개인화 `VoicePersonalizer`: SpeechBrain ECAPA-TDNN(VoxCeleb, 192차원, 처음 쓸 때 `models/ecapa`에 내려받음) 임베딩. 사용자 키는 `"S001"`(숫자 구분 없음, 말한 내용과 상관없이 비교). 등록 = 숫자 영상 소리들, 인증 = 챌린지 소리(첫 숫자 0.2초 전부터 끝까지). score = (cos + 1) / 2, `method="voice"`. 템플릿 평균 또는 가장 가까운 것, 템플릿 갱신 지원(사람당 최대 40개).
+- 입-소리 동기 `sync_score`: 프레임마다 입 벌림(13, 14번 점)과 소리 크기(로그 RMS)의 상관계수, ±5프레임 어긋남 안에서 최대값. `sync_thr` 미만이면 `AV_SYNC_FAIL`(녹음 재생, 다른 사람 목소리 더빙 등).
+- 통합: `Authenticator`가 `model: voice`면 목소리 점수와 동기 점수를 쓰고, `Decision.scores`에 `personal_method`, `sync`가 들어간다. 소리가 없으면 `PERSONAL_MISMATCH`, `AV_SYNC_FAIL`로 거부.
+- 평가: `python scripts/eval_voice.py` → 목소리 같은 날, 처음 보는 날 사람별 EER(숫자 소리 등록 → 챌린지 소리 인증)과 동기 EER(자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리). 나온 임계값을 `thresholds.yaml`의 `personal_thr`, `sync_thr`에 넣는다.
+- 한계: 녹음 재생과 AI 목소리 복제는 목소리 점수만으로 못 막는다. 랜덤 숫자(립리딩)와 입-소리 동기로 막는 구조이고, 위조 음성 전용 탐지는 범위 밖.
+
 ## 8. ⑥ 점수 융합 (`src/fusion/`) 제안
 
 > 수정 가능. 거부 사유 코드는 데모 화면에 표시되므로 정해지면 김선형에게 알려 줄 것.
@@ -381,3 +392,4 @@ valid_ratio_min: 0.8
 | v0.8 | 2026-11-13 | 입술 개인화 v2 샴 네트워크 (7.2) | 김선형 |
 | v0.9 | 2026-11-23 | 가장 가까운 템플릿, 모양 증강, DTW+샴 앙상블, 다른 날 평가 (7.3) | 김선형 |
 | v1.0 | 2026-11-23 | 통합 인증 src/auth (7.4), 템플릿 갱신, DTW posvel 특징 | 김선형 |
+| v1.1 | 2026-11-30 | 개인화를 목소리로 변경, 입-소리 동기 검사 (7.5) | 김선형 |

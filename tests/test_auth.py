@@ -74,16 +74,16 @@ def test_authenticator_flow_and_update(tmp_path, monkeypatch):
     auth = Authenticator(personalizer=DTWPersonalizer(threshold=0.0), templates_path=tmp_path / "lip.npz",
                          audit_path=tmp_path / "audit.sqlite")
     auth.thr.personal_thr = 0.0
-    auth.enroll("S001", {d: [utt(25, 10 * d + i, str(d)) for i in range(3)] for d in range(10)}, [np.zeros(1)])
+    auth.enroll("S001", [np.zeros(1)], digit_utts={d: [utt(25, 10 * d + i, str(d)) for i in range(3)] for d in range(10)})
     frames = [FrameResult(face_found=True, timestamp=i / 25, aligned_face=np.zeros((112, 112, 3), np.uint8),
                           sharpness=50.0, yaw=0.0) for i in range(100)]
     ch = Challenge("c1", [3, 7, 2], "삼 칠 이", 1.0, 0.0, float("inf"))
     d, updated = auth.authenticate("S001", utt(100, 5, "372", "challenge"), frames, ch, [0.5, 1.5, 2.5], [1.0] * 3)
     assert d.accepted and updated and len(d.scores["personal_per_digit"]) == 3
-    assert len(auth.lip.templates["S001:7"]) == 4
+    assert len(auth.personal.templates["S001:7"]) == 4
     import sqlite3
     with sqlite3.connect(tmp_path / "audit.sqlite") as con:
         assert con.execute("SELECT accepted, templates_updated FROM audit_log").fetchall() == [(1, 1)]
     d2, up2 = auth.authenticate("S001", utt(100, 6, "372", "challenge"), frames, ch, [0.5, 1.5, 2.5], [1.0] * 3,
                                 update=False)
-    assert not up2 and len(auth.lip.templates["S001:7"]) == 4
+    assert not up2 and len(auth.personal.templates["S001:7"]) == 4

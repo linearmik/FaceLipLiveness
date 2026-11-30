@@ -1,5 +1,12 @@
 # ⑤ 입술 개인화 모델 설정 (src/personalization/), 임계값은 thresholds.yaml 의 personal_thr
-model: ensemble                # dtw | siamese | ensemble
+model: voice                   # voice (목소리) | dtw | siamese | ensemble (입술, 1차 시도)
+voice:
+  source: speechbrain/spkrec-ecapa-voxceleb
+  savedir: models/ecapa
+  template: mean               # mean | nearest
+  lead_sec: 0.2                # 첫 숫자가 뜨기 이 시간 전부터 소리 사용
+sync:
+  max_lag_frames: 5            # 입과 소리가 이만큼(25fps 기준) 어긋나도 허용
 dtw:
   band: 0.3
   feat: pos                    # pos | posvel (좌표 + 변화량, 샴 체크포인트로 표준화)
@@ -13,7 +20,7 @@ segment:                       # 챌린지 영상을 숫자별로 자르기 (S00
   tail_sec: 1.0                # 마지막 숫자는 표시 시간 + 이만큼 (영상 끝에서 잘림)
 update:                        # 템플릿 갱신: 인증 성공 + 점수가 임계값보다 여유 있게 높을 때만 추가
   enabled: true
-  max_templates: 10            # 숫자당 최대 템플릿 수 (처음 등록분은 항상 유지)
+  max_templates: 10            # 입술: 숫자당, 목소리: 사람당 (x4) 최대 템플릿 수 (처음 등록분은 항상 유지)
   face_margin: 0.10            # 얼굴 유사도 >= face_thr + 이 값
   personal_margin: 0.10        # 개인화 점수 >= personal_thr + 이 값
 evaluate:

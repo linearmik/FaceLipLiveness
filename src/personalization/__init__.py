@@ -12,6 +12,12 @@ def load_default_personalizer(method: str | None = None, threshold: float | None
     cfg = load_config("personalization")
     method = method or cfg.get("model", "dtw")
     thr = load_thresholds().personal_thr if threshold is None else threshold
+    if method == "voice":
+        from src.voice import VoicePersonalizer
+        from src.voice.embed import EcapaEmbedder
+        v = cfg.get("voice", {})
+        emb = EcapaEmbedder(v.get("source", "speechbrain/spkrec-ecapa-voxceleb"), ROOT / v.get("savedir", "models/ecapa"))
+        return VoicePersonalizer(emb, thr, v.get("template", "mean"))
     feat = cfg["dtw"].get("feat", "pos")
     mu = sd = None
     if feat == "posvel":
@@ -27,7 +33,7 @@ def load_default_personalizer(method: str | None = None, threshold: float | None
     if method == "siamese":
         return siam
     if method != "ensemble":
-        raise ValueError(f"model 은 dtw, siamese, ensemble 중 하나: {method}")
+        raise ValueError(f"model 은 voice, dtw, siamese, ensemble 중 하나: {method}")
     from src.personalization.ensemble import EnsemblePersonalizer, load_calib
     calib, w = load_calib(ROOT / cfg["ensemble"]["calib"])
     return EnsemblePersonalizer(dtw, siam, calib, w, thr)

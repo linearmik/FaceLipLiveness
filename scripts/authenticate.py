@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from src.auth import Authenticator, consume_challenge  # noqa: E402
 from src.challenge import Challenge, ChallengeStore  # noqa: E402
 from src.preprocess import process_video_full  # noqa: E402
+from src.voice import SR, MicRecorder, clip_audio  # noqa: E402
 
 
 def from_video(path: Path, user: str):
@@ -24,7 +25,8 @@ def from_video(path: Path, user: str):
     ch = Challenge(challenge_id=f"file:{path.name}", digits=list(side["digits"]), text=side.get("text", ""),
                    slot_sec=side.get("slot_sec", 1.0), created_at=0.0, expires_at=float("inf"))
     utt, frames = process_video_full(path, "challenge", side["label"], user, meta=side)
-    return utt, frames, ch, side["prompt_onsets_sec"], side["prompt_durations_sec"], None
+    snd = clip_audio(path, side)
+    return utt, frames, ch, side["prompt_onsets_sec"], side["prompt_durations_sec"], None, snd
 
 
 def from_webcam(args, user: str):
@@ -58,7 +60,8 @@ def from_webcam(args, user: str):
     ch = store.generate(args.challenge_len, args.slot_sec)
     item = rs.Item("challenge", "".join(map(str, ch.digits)), [(rs.KOREAN_DIGITS[d], args.slot_sec) for d in ch.digits],
                    "", {"digits": ch.digits, "text": ch.text})
-    frames, ts, onsets = rs.record_clip(cap, item, args.lead_sec, args.tail_sec, show)
+    mic = None if args.no_audio else MicRecorder(device=int(args.mic) if args.mic and args.mic.isdigit() else args.mic)
+    frames, ts, onsets, audio, offset = rs.record_clip(cap, item, args.lead_sec, args.tail_sec, show, mic)
     cap.release()
     cv2.destroyAllWindows()
     ch_consumed, err = consume_challenge(store, ch.challenge_id)
@@ -67,7 +70,8 @@ def from_webcam(args, user: str):
         rs.save_clip(path, frames, ts, item, onsets, SimpleNamespace(lead_sec=args.lead_sec, slot_sec=args.slot_sec))
         utt, fr = process_video_full(path, "challenge", item.label, user,
                                      meta=json.loads(path.with_suffix(".json").read_text(encoding="utf-8")))
-    return utt, fr, ch_consumed or ch, onsets, [args.slot_sec] * len(ch.digits), err
+    snd = (audio, SR, float(offset or 0.0)) if audio is not None and len(audio) else None
+    return utt, fr, ch_consumed or ch, onsets, [args.slot_sec] * len(ch.digits), err, snd
 
 
 def main() -> None:
@@ -79,26 +83,34 @@ def main() -> None:
     ap.add_argument("--no-update", action="store_true", help="템플릿 갱신 안 함 (평가할 때)")
     ap.add_argument("--delay", type=float, default=None, help="숫자 표시 후 반응 지연(초), 기본값은 configs/personalization.yaml")
     ap.add_argument("--cam", type=int, default=0)
+    ap.add_argument("--no-audio", action="store_true")
+    ap.add_argument("--mic", default=None, help="마이크 장치 번호나 이름")
     ap.add_argument("--challenge-len", type=int, default=3)
     ap.add_argument("--slot-sec", type=float, default=1.0)
     ap.add_argument("--lead-sec", type=float, default=0.5)
     ap.add_argument("--tail-sec", type=float, default=1.0, help="마지막 숫자 뒤 녹화 시간 (짧으면 마지막 숫자가 잘림)")
     args = ap.parse_args()
 
-    utt, frames, ch, onsets, durations, err = (from_video(Path(args.video), args.user) if args.video
-                                               else from_webcam(args, args.user))
+    utt, frames, ch, onsets, durations, err, snd = (from_video(Path(args.video), args.user) if args.video
+                                                    else from_webcam(args, args.user))
     auth = Authenticator(delay_sec=args.delay)
-    d, updated = auth.authenticate(args.user, utt, frames, ch, onsets, durations, err, update=not args.no_update)
+    audio, sr, off = snd if snd else (None, SR, 0.0)
+    if auth.is_voice and audio is None:
+        print("[warn] 소리가 없어 목소리 개인화와 입-소리 동기 검사를 할 수 없습니다.")
+    d, updated = auth.authenticate(args.user, utt, frames, ch, onsets, durations, err, update=not args.no_update,
+                                   audio=audio, sr=sr, audio_offset=off)
     s = d.scores
     fmt = lambda v: "-" if v is None else f"{v:.3f}"
     print(f"\n챌린지 {ch.digits} ({ch.text})")
+    name = {"voice": "목소리"}.get(s["personal_method"], "입술")
+    per = f" (숫자별 {', '.join(f'{x:.2f}' for x in s['personal_per_digit'])})" if s.get("personal_per_digit") else ""
+    sync = f" | 입-소리 동기 {fmt(s['sync'])}" if s["personal_method"] == "voice" else ""
     print(f"얼굴 {fmt(s['face'])} (최소 {fmt(s['face_min'])}) | 립리딩 {fmt(s['challenge'])} | "
-          f"입술 개인화 {fmt(s['personal'])} (숫자별 {', '.join(f'{x:.2f}' for x in s['personal_per_digit'])})")
+          f"{name} 개인화 {fmt(s['personal'])}{per}{sync}")
     if s["skipped"]:
         print(f"건너뜀: {', '.join(s['skipped'])} (모델 연결 전)")
     print(f"결과: {'통과' if d.accepted else '거부'}" + (f" ({', '.join(d.reasons)})" if d.reasons else "")
-          + (" | 입술 템플릿 갱신함" if updated else ""))
-
+          + (f" | {name} 템플릿 갱신함" if updated else ""))
 
 if __name__ == "__main__":
     main()

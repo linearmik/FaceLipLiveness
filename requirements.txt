@@ -8,3 +8,5 @@ PyYAML>=6.0
 torch>=2.0
 insightface>=0.7
 onnxruntime>=1.16
+speechbrain>=1.0
+sounddevice>=0.4

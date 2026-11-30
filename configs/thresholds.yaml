@@ -2,6 +2,7 @@
 face_thr: 0.40          # buffalo_l 검증셋에서 조정
 face_min_thr: 0.35
 challenge_thr: 0.50
-personal_thr: 0.50
+personal_thr: 0.50     # 목소리 개인화, 팀 녹화로 다시 정할 것
+sync_thr: 0.30         # 입-소리 동기 상관, 팀 녹화로 다시 정할 것
 fusion_weights: {face: 0.5, challenge: 0.3, personal: 0.2}
 valid_ratio_min: 0.8
