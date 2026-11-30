@@ -82,7 +82,7 @@ def main() -> None:
               + ", ".join(f"{c} = {'+'.join(s[4:8] for s in ss)}" for c, ss in conds.items()))
 
     def segments(c):
-        return split_challenge(c, list(c.meta["digits"]), c.meta["prompt_onsets_sec"],
+        return split_challenge(c, list(c.meta.get("words", c.meta.get("digits"))), c.meta["prompt_onsets_sec"],
                                c.meta["prompt_durations_sec"], tail, delay)
 
     seg_cache = {id(c): segments(c) for spk in data for s in data[spk].values() for c in s["challenge"]}
@@ -115,7 +115,7 @@ def main() -> None:
                     else:
                         pool = {d: [u for s in data[other].values() for u in s["digit"][d]] for d in range(10)}
                         for c in data[owner][test]["challenge"]:
-                            ds = list(c.meta["digits"])
+                            ds = list(c.meta.get("words", c.meta.get("digits")))
                             if all(pool[d] for d in ds):
                                 for _ in range(args.n_impostor):
                                     src[f"{other}조합"].append(float(np.mean(

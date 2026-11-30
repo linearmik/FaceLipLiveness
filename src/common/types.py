@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 TARGET_FPS = 25.0
-UTT_TYPES = ("digit", "fixed", "challenge")
+UTT_TYPES = ("word", "digit", "fixed", "challenge")   # digit: 예전 숫자 녹화, GRID 숫자 구간
 
 
 @dataclass
@@ -57,7 +57,7 @@ class FaceScore:
 @dataclass
 class Challenge:
     challenge_id: str
-    digits: list[int]
+    words: list[int]             # 단어 번호 (configs/challenge_vocab.yaml words)
     text: str
     slot_sec: float
     created_at: float
@@ -66,11 +66,12 @@ class Challenge:
 
 @dataclass
 class LipReadResult:
-    pred_digits: list[int]
-    probs: np.ndarray            # (n_digits, 10)
+    pred_words: list[int]        # 구간별 예측 단어 번호, 단어 수(8) = "그 외", MAR 폴백 탈락 구간은 -1
+    probs: np.ndarray            # (n_words, 단어 수 + 1)
     challenge_score: float
-    per_digit_match: list[bool]
+    per_word_match: list[bool]
     passed: bool
+    method: str = "model"        # model: 학습 모델 | mar: 입 벌림 비율 규칙 폴백
 
 
 @dataclass

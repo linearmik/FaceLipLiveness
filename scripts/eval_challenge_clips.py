@@ -69,7 +69,7 @@ def main() -> None:
         imp, base = [], []
         for owner in owners:
             for c in clips[owner]:
-                ds = list(c.meta["digits"])
+                ds = list(c.meta.get("words", c.meta.get("digits")))
                 held = [digits[owner][d][k:] for d in ds]
                 if all(held):
                     base.append(float(np.mean([digit_score(owner, rng.choice(h)) for h in held])))
@@ -78,7 +78,7 @@ def main() -> None:
                         continue
                     if clips[other]:
                         for oc in clips[other]:
-                            segs = split_challenge(oc, list(oc.meta["digits"]), oc.meta["prompt_onsets_sec"],
+                            segs = split_challenge(oc, list(oc.meta.get("words", c.meta.get("digits"))), oc.meta["prompt_onsets_sec"],
                                                    oc.meta["prompt_durations_sec"], args.tail_sec)
                             imp.append(float(np.mean([digit_score(owner, x) for x in segs])))
                     for _ in range(args.n_impostor):
@@ -92,7 +92,7 @@ def main() -> None:
             gen = []
             for owner in owners:
                 for c in clips[owner]:
-                    segs = split_challenge(c, list(c.meta["digits"]), c.meta["prompt_onsets_sec"],
+                    segs = split_challenge(c, list(c.meta.get("words", c.meta.get("digits"))), c.meta["prompt_onsets_sec"],
                                            c.meta["prompt_durations_sec"], args.tail_sec, delay)
                     gen.append(float(np.mean([model.score(f"{owner}:{x.label}", x).score for x in segs])))
             e, t = eer(gen, imp)

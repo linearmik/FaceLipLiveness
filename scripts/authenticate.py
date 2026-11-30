@@ -22,7 +22,8 @@ def from_video(path: Path, user: str):
     side = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     if side.get("utt_type") != "challenge":
         sys.exit(f"챌린지 영상이 아닙니다: {path}")
-    ch = Challenge(challenge_id=f"file:{path.name}", digits=list(side["digits"]), text=side.get("text", ""),
+    words = side.get("words", side.get("digits"))  # 예전 숫자 챌린지 녹화도 읽음
+    ch = Challenge(challenge_id=f"file:{path.name}", words=list(words), text=side.get("text", ""),
                    slot_sec=side.get("slot_sec", 1.0), created_at=0.0, expires_at=float("inf"))
     utt, frames = process_video_full(path, "challenge", side["label"], user, meta=side)
     snd = clip_audio(path, side)
@@ -52,14 +53,14 @@ def from_webcam(args, user: str):
         ok, f = cap.read()
         if not ok:
             sys.exit("카메라에서 영상이 들어오지 않습니다.")
-        key = show(f, "", sub=[f"{user} 인증: space 시작, q 종료", "숫자가 하나씩 나오면 따라 말하세요"])
+        key = show(f, "", sub=[f"{user} 인증: space 시작, q 종료", "단어가 하나씩 나오면 따라 말하세요"])
         if key == ord("q"):
             sys.exit(0)
         if key == ord(" "):
             break
     ch = store.generate(args.challenge_len, args.slot_sec)
-    item = rs.Item("challenge", "".join(map(str, ch.digits)), [(rs.KOREAN_DIGITS[d], args.slot_sec) for d in ch.digits],
-                   "", {"digits": ch.digits, "text": ch.text})
+    item = rs.Item("challenge", "".join(map(str, ch.words)), [(rs.WORDS[w], args.slot_sec) for w in ch.words],
+                   "", {"words": ch.words, "text": ch.text})
     mic = None if args.no_audio else MicRecorder(device=int(args.mic) if args.mic and args.mic.isdigit() else args.mic)
     frames, ts, onsets, audio, offset = rs.record_clip(cap, item, args.lead_sec, args.tail_sec, show, mic)
     cap.release()
@@ -71,7 +72,7 @@ def from_webcam(args, user: str):
         utt, fr = process_video_full(path, "challenge", item.label, user,
                                      meta=json.loads(path.with_suffix(".json").read_text(encoding="utf-8")))
     snd = (audio, SR, float(offset or 0.0)) if audio is not None and len(audio) else None
-    return utt, fr, ch_consumed or ch, onsets, [args.slot_sec] * len(ch.digits), err, snd
+    return utt, fr, ch_consumed or ch, onsets, [args.slot_sec] * len(ch.words), err, snd
 
 
 def main() -> None:
@@ -86,7 +87,7 @@ def main() -> None:
     ap.add_argument("--no-audio", action="store_true")
     ap.add_argument("--mic", default=None, help="마이크 장치 번호나 이름")
     ap.add_argument("--challenge-len", type=int, default=3)
-    ap.add_argument("--slot-sec", type=float, default=1.0)
+    ap.add_argument("--slot-sec", type=float, default=1.5, help="단어 하나당 표시 시간 (녹화 도구와 같게)")
     ap.add_argument("--lead-sec", type=float, default=0.5)
     ap.add_argument("--tail-sec", type=float, default=1.0, help="마지막 숫자 뒤 녹화 시간 (짧으면 마지막 숫자가 잘림)")
     args = ap.parse_args()
@@ -101,7 +102,7 @@ def main() -> None:
                                    audio=audio, sr=sr, audio_offset=off)
     s = d.scores
     fmt = lambda v: "-" if v is None else f"{v:.3f}"
-    print(f"\n챌린지 {ch.digits} ({ch.text})")
+    print(f"\n챌린지 {ch.words} ({ch.text})")
     name = {"voice": "목소리"}.get(s["personal_method"], "입술")
     per = f" (숫자별 {', '.join(f'{x:.2f}' for x in s['personal_per_digit'])})" if s.get("personal_per_digit") else ""
     sync = f" | 입-소리 동기 {fmt(s['sync'])}" if s["personal_method"] == "voice" else ""

@@ -70,6 +70,14 @@ def trim_silence(audio: np.ndarray, sr: int = SR, rel_db: float = -35.0, margin_
     return audio[:k * n].reshape(k, n)[keep].reshape(-1)
 
 
+def align_to_video(audio: np.ndarray, sr: int, offset_sec: float) -> np.ndarray:
+    # 영상 첫 프레임 = 0초가 되게 맞춘 소리 (소리가 늦게 시작했으면 앞을 0으로 채움)
+    n = int(round(abs(offset_sec) * sr))
+    if offset_sec >= 0:
+        return np.concatenate([np.zeros(n, np.float32), audio.astype(np.float32)])
+    return audio[n:].astype(np.float32)
+
+
 class MicRecorder:
     # 녹화와 동시에 마이크 녹음, start_time 은 time.perf_counter 기준 (영상 시각과 맞추는 데 씀)
     def __init__(self, sr: int = SR, device=None):

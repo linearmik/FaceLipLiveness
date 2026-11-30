@@ -1,4 +1,4 @@
-# 모듈 인터페이스 규격 (v0.8)
+# 모듈 인터페이스 규격 (v0.9)
 
 > 작성: 김선형 | 코드 기준: 자료형 `src/common/types.py`, 전처리 `src/preprocess/`, 개인화 `src/personalization/`
 
@@ -7,7 +7,7 @@
 | 1, 2 | 공통 규칙, 데이터 저장 구조 | 김선형 |  확정 |
 | 3 | ① 전처리 | 김선형 |  확정 |
 | 4 | ② 얼굴 인식 | 황유림 |  제안 |
-| 5 | ③ 챌린지 | 이현진 |  제안 (단, 숫자 하나씩 표시는 녹화 도구에 반영됨) |
+| 5 | ③ 챌린지 | 이현진 |  제안 (v0.9 숫자 → 단어 8개, 녹화 도구에 반영됨) |
 | 6 | ④ 립리딩 | 이현진 |  제안 |
 | 7 | ⑤ 입술 개인화 | 김선형 |  확정 (v1 DTW) |
 | 8 | ⑥ 점수 융합, 감사로그 | 황유림 |  제안 |
@@ -49,30 +49,35 @@ data/                                     # git에 올리지 않음 (.gitignore)
 ├── raw/                                  # 원본 녹화 (외부 공유 금지)
 │   └── S001/
 │       └── 20261105_s1/                  # 날짜_세션
-│           ├── digit_3_r1.mp4            # 숫자 단독 발화 (숫자 3, 1회차)
-│           ├── digit_3_r1.json           # 영상별 정보 (녹화 도구가 자동 생성)
+│           ├── word_3_r1.mp4             # 챌린지 단어 단독 발화 (단어 3 '지하철', 1회차)
+│           ├── word_3_r1.json            # 영상별 정보 (녹화 도구가 자동 생성)
+│           ├── word_3_r1.wav             # 같은 시각의 음성 (마이크 녹음 시, 0번 샘플 = 영상 첫 프레임)
+│           ├── word_other_r1.mp4         # 챌린지에 없는 단어 발화 ("그 외" 클래스)
+│           ├── digit_3_r1.mp4            # 예전 숫자 단독 발화 (v0.8까지, 지금은 "그 외"로 사용)
 │           ├── fixed_r1.mp4              # 고정 개인 문장, 본인 문장 (1회차)
 │           ├── fixed_S001_r1.mp4         # S001의 고정 문장을 따라 한 모방 발화
 │           ├── challenge_3719_r1.mp4     # 랜덤 챌린지 시퀀스
 │           └── meta.json                 # 조명, 안경 여부, 카메라 등
 ├── processed/                            # 전처리 결과 (.npz), raw와 같은 폴더 구조
-│   └── S001/20261105_s1/digit_3_r1.npz
+│   └── S001/20261105_s1/word_3_r1.npz
 └── olkavs/                               # AI Hub 원본, 재배포 금지
 ```
 
 파일명 규칙: `<utt_type>[_<label>]_r<회차>.mp4`
 
-녹화 도구: `python scripts/record_session.py --speaker S001 --fixed-text "<고정 문장>"`
+녹화 도구: `python scripts/record_session.py --speaker S001 --fixed-text "<고정 문장>"` (기본 `--types word,other,fixed,challenge`, 단어별 5회 `--word-reps`, 그 외 단어별 1회 `--other-reps`, 표시 1.5초 `--slot-sec`)
 - 모방 녹화: `python scripts/record_session.py --speaker S002 --imitate S001 --fixed-text "<S001의 문장>"` (기본 20회)
-- 화면에 숫자/문장을 띄우고 위 규칙대로 저장한다. 저장 영상은 거울 반전 없는 원본이다.
-- 숫자 발음 표기 (초안, 이현진 확정): 0 공, 1 일, 2 이, 3 삼, 4 사, 5 오, 6 육, 7 칠, 8 팔, 9 구
-- 영상별 `.json`: `fps_measured`, `lead_sec`, `slot_sec`, `prompt_onsets_sec`(각 숫자/문장이 화면에 뜬 시각, 영상 첫 프레임 기준 초), `prompt_durations_sec`, 챌린지는 `digits`, `text`, 고정 문장은 `text`, `owner`, `imitation`
+- 화면에 단어/문장을 띄우고 위 규칙대로 저장한다. 저장 영상은 거울 반전 없는 원본이다.
+- 챌린지 단어 (v0.9, 이현진 확정, `configs/challenge_vocab.yaml`): 0 자동차, 1 무지개, 2 도서관, 3 지하철, 4 두부, 5 연필, 6 눈사람, 7 피아노. **번호가 곧 라벨이므로 바꾸지 않는다.**
+- "그 외" 녹화 단어: 자전거, 도시락, 지우개, 연극, 눈썹, 피자, 무궁화, 우유, 바나나, 두더지 (챌린지 단어와 입 모양이 비슷한 단어 위주, 같은 파일의 `distractors`)
+- 영상별 `.json`: `fps_measured`, `lead_sec`, `slot_sec`, `prompt_onsets_sec`(각 단어/문장이 화면에 뜬 시각, 영상 첫 프레임 기준 초), `prompt_durations_sec`, `prompt_texts`(화면에 띄운 글자, v0.9 추가), 챌린지는 `words`, `text`, 그 외 단어는 `text`, 고정 문장은 `text`, `owner`, `imitation`
 - 전처리 시 `meta.json`(세션)과 영상별 `.json`이 합쳐져 `Utterance.meta`에 들어간다. 립리딩 구간 자르기는 `prompt_onsets_sec`를 사용한다.
 
-발화 종류(`utt_type`)는 세 가지:
-- `digit`: 숫자 0~9 단독 발화 (립리딩 학습, 숫자 단위 개인 템플릿)
+발화 종류(`utt_type`)는 네 가지:
+- `word`: 챌린지 단어 단독 발화 (립리딩 학습). label = 단어 번호 `"0"`~`"7"`, 챌린지에 없는 단어는 label `"other"`
+- `digit`: 숫자 0~9 단독 발화 (v0.8까지의 녹화, GRID 숫자 구간). 립리딩은 "그 외"로만 쓰고, 숫자 단위 개인화 평가(7.1)는 그대로 쓴다
 - `fixed`: 고정 개인 문장 (입술 개인화). 본인 문장은 label `"fixed"`, 남의 문장을 따라 한 모방 발화는 label = 문장 주인 ID (예: `"S001"`)
-- `challenge`: 랜덤 숫자 시퀀스 (챌린지 평가)
+- `challenge`: 랜덤 단어 시퀀스 (챌린지 평가). label = 단어 번호를 이어 붙인 것 (예: `"372"`)
 
 ---
 
@@ -175,44 +180,59 @@ def identify(aligned_faces: list[np.ndarray], top_k: int = 5) -> list[tuple[str,
 
 ## 5. ③ 챌린지 (`src/challenge/`) 제안
 
->  수정 가능. 숫자 발음 표기와 "숫자 하나씩 표시"는 녹화 도구에 이미 반영되어 있으니, 바꿀 경우 김선형에게 알려 주면 녹화 도구도 함께 수정한다.
+>  v0.9: 숫자 10개 → **단어 8개**. 한국어 숫자는 거의 1음절이라 입 모양이 비슷한 쌍(일/이/칠)이 많고 데이터가 적어 구별이 어려웠다. 2~3음절 단어는 입 모양 순서 자체가 특징이 되어 구별이 쉽다. 단어는 `scripts/select_vocab.py`(입 모양(비즘) 순서의 편집 거리, `src/challenge/viseme.py`)로 가장 가까운 쌍도 거리 4.0 이상이 되게 골랐다.
 
 ```python
-def generate(n_digits: int = 3) -> Challenge
+def generate(n_words: int = 3) -> Challenge
 def consume(challenge_id: str) -> Challenge   # 한 번 쓰면 재사용 불가 (재전송 공격 방지)
+def pick_words(n_words: int = 3) -> list[int] # 상태 없이 단어 번호만 (녹화 도구, 웹캠 테스트)
+def pick_digits(n_digits: int = 3) -> list[int]  # 예전 숫자 규칙, GRID 숫자 개인화 평가용으로만 남김
 ```
 
 | `Challenge` 필드 | 설명 |
 |------|------|
 | `challenge_id` | uuid4, 1회용 |
-| `digits` | 예: `[3, 7, 1]` |
+| `words` | 단어 번호, 예: `[3, 7, 1]` (v0.8 `digits`에서 이름 변경) |
 | `text` | 화면 표시용 한글, 예: `"삼 칠 일"` |
-| `slot_sec` | 숫자 하나당 표시 시간 (초안 1.0) |
+| `slot_sec` | 단어 하나당 표시 시간 (초안 1.5, 웹캠 측정으로 조정) |
 | `created_at`, `expires_at` | 만료 = 생성 + 15초 |
 
-- 생성 제약: 같은 숫자 연속 금지, 혼동 쌍(예: 일/이)은 한 챌린지에 함께 넣지 않음. 혼동 쌍 목록은 `configs/challenge_vocab.yaml`에 두고 혼동행렬 분석 후 이현진이 갱신한다.
-- **표시 방식 (중요)**: 숫자를 한꺼번에 보여주지 않고 `slot_sec` 간격으로 **하나씩** 띄운다. 따라서 숫자 i의 발화 구간은 `[t0 + i*slot_sec, t0 + (i+1)*slot_sec]`로 알 수 있고, 립리딩과 숫자 단위 개인화 모두 이 구간을 그대로 자른다.
+- `text` 예: `"지하철 피아노 무지개"`
+- 생성 제약: 같은 단어 연속 금지, 혼동 쌍은 한 챌린지에 함께 넣지 않음. 혼동 쌍 목록(`confusing_pairs`)은 `configs/challenge_vocab.yaml`에 두고 혼동행렬 분석 후 이현진이 갱신한다 (지금은 비어 있음).
+- 경우의 수: 8단어 3개, 연속 금지 = 8×7×7 = 392가지, 4개면 2,744가지.
+- **표시 방식 (중요)**: 단어를 한꺼번에 보여주지 않고 `slot_sec` 간격으로 **하나씩** 띄운다. 따라서 단어 i의 발화 구간은 `[t0 + i*slot_sec, t0 + (i+1)*slot_sec]`로 알 수 있고, 립리딩은 이 구간을 그대로 자른다.
 
 ---
 
-## 6. ④ 립리딩 (`src/lipreading/`) 제안
+## 6. ④ 립리딩 (`src/lipreading/`) 구현 (모델 학습 전에는 MAR 폴백)
 
 > 아래 수정 가능. 입력(`Utterance` .npz의 `roi`, `prompt_onsets_sec`)은 확정.
 
 ```python
-def predict(utt: Utterance, challenge: Challenge, t0: float) -> LipReadResult
+def predict(utt: Utterance, challenge: Challenge, t0: float, audio: AudioTrack | None = None) -> LipReadResult
 ```
 
 | `LipReadResult` 필드 | 설명 |
 |------|------|
-| `pred_digits` | 구간별 argmax |
-| `probs` | (n_digits, 10) 구간별 숫자 확률 |
-| `challenge_score` | 챌린지 숫자 확률의 기하평균 (0~1) |
-| `per_digit_match` | 구간별 일치 여부 |
-| `passed` | 기준은 `configs/thresholds.yaml` |
+| `pred_words` | 구간별 argmax 단어 번호. `8` = "그 외", MAR 폴백에서 탈락한 구간은 `-1` (v0.8 `pred_digits`) |
+| `probs` | (n_words, 9) 구간별 확률. 열 0~7 단어, 열 8 "그 외" |
+| `challenge_score` | 챌린지 단어 확률의 기하평균 (0~1) |
+| `per_word_match` | 구간별 일치 여부 (v0.8 `per_digit_match`) |
+| `passed` | `challenge_score >= challenge_thr` (`configs/thresholds.yaml`) |
+| `method` | `model` 학습 모델 / `mar` 입 벌림 비율 규칙 폴백 (기본값 `model`) |
 
-- 구간 클립 길이: 25 fps 기준 **29프레임** (LRW와 동일). 슬롯이 이보다 짧으면 양옆 프레임을 포함해 29프레임을 맞춘다.
-- 판정은 "무엇을 말했나 맞히기"보다 **"챌린지 숫자를 말했을 확률"(`challenge_score`)** 을 우선 사용한다.
+- 클래스: 챌린지 단어 8개 + **"그 외"** 1개 = 9개 (`configs/lipreading.yaml` `num_classes`). 챌린지 단어 대신 다른 말을 하면 "그 외" 확률이 올라가 `challenge_score`가 떨어진다. "그 외" 학습 데이터는 `word_other_*` 녹화와 예전 숫자 녹화(`train.digits_as_other`).
+- 구간: 단어 i 는 `t0 + i*slot_sec` 에 표시되므로 `[t0 + i*slot_sec + delay_sec, + slot_sec]` (마지막 단어는 `tail_sec` 추가). 지연은 `configs/lipreading.yaml` 최상위 `delay_sec`(학습 클립도 같은 값으로 자름), 꼬리는 `predict.tail_sec`.
+- 구간 클립 길이: 25 fps 기준 **35프레임** (1.4초, 2~3음절 단어용 임시값). 구간 중앙을 기준으로 자르고, 영상 밖은 양 끝 프레임으로 채운다.
+- 판정은 "무엇을 말했나 맞히기"보다 **"챌린지 단어를 말했을 확률"(`challenge_score`)** 을 우선 사용한다.
+- 체크포인트: `models/lipreading/lipreading_word_olkavs_av.pt` → `lipreading_word_olkavs.pt` 순서. 클래스 수가 다른 예전 숫자 모델(`lipreading_olkavs*.pt`)은 쓰지 않는다.
+- 폴백: `predict.checkpoints` 가 하나도 없으면 MAR(세로 벌림/가로 폭) 시계열로 구간마다 입 열림이 1 ~ (단어 음절 수 + `extra_peaks`)번이고 변화폭이 `min_range` 이상인지 본다. 단어는 구분하지 못하므로 `challenge_score` = 통과 구간 비율. 사진/정지 영상, 말하지 않는 영상, 구간이 어긋난 재생 영상을 거르는 1차 방어.
+- `predict` 는 `NotImplementedError` 를 내지 않는다 (모델이 없으면 폴백).
+- 음성 (선택, `src/lipreading/audio.py`): `audio` 는 영상 0초에 맞춘 `AudioTrack(samples, sr)`. 공용 `Utterance` 에는 넣지 않고 립리딩 안에서만 다룬다.
+  - 모델: 시각 프런트엔드(OLKAVS `multiview_lip.pt`) + 오디오 프런트엔드(OLKAVS `audio_visual.pt` 의 `encoder.audio_model.front`, 14.4 kHz 원본 파형 → 30 fps 512차원)를 25 fps 로 맞춰 이어 붙인 뒤 BiGRU. `configs/lipreading.yaml` `audio.enabled`.
+  - 음성을 안 주면 음성 자리를 0 으로 채워 영상만으로 판정한다 (학습 때 음성을 일부러 지우는 modality dropout 으로 대비). 통합 인증(`src/auth`)은 지금처럼 `predict(utt, challenge, t0)` 로 불러도 된다.
+  - MAR 폴백에 음성을 주면 단어 구간마다 목소리도 있어야 통과 (`mar.require_voice`). 입만 움직이고 소리가 없는 영상을 거른다.
+  - 학습 데이터 약속: 녹화 `<이름>.mp4` 옆 `<이름>.wav` (16bit PCM, 0번 샘플 = 영상 첫 프레임). **지금 녹화 도구(`record_session.py`)는 음성을 저장하지 않으므로**, 음성으로 학습하려면 녹화 도구에 마이크 녹음 추가가 필요하다 (`src/lipreading/mic.py` 의 `MicRecorder` 를 쓰면 영상 프레임과 같은 시계로 자를 수 있다).
 
 ---
 
@@ -247,6 +267,7 @@ model.save(path); DTWPersonalizer.load(path)
 - 데이터 준비: `python scripts/grid_prepare.py --videos <GRID 폴더>` → GRID 영상을 전처리하고 `.align`의 숫자 단어 구간(앞뒤 2프레임 여유)만 잘라 `data/grid/processed/G07/digit_3_<원본ID>.npz`로 저장. GRID 화자 ID는 `G` + 번호 (s7 → `G07`).
 - 평가: `python scripts/eval_personalization_digits.py --seq-len 1,2,3,4,5` → 숫자 1개 단위 EER(숫자별, 전체)과 랜덤 챌린지 길이별(`pick_digits` 규칙) 점수 평균 EER, 화자 부트스트랩 95% 구간, 길이별 EER 그래프. 타인 표본은 "같은 숫자를 말한 다른 화자"(흉내 내지 않은 타인).
 - 같은 평가 스크립트를 `--data data/processed`로 우리 녹화 숫자 데이터에도 쓸 수 있다.
+- v0.9: 챌린지는 단어로 바뀌었지만 `pick_digits`(예전 숫자 규칙)는 이 평가를 위해 그대로 남겼다. 우리 녹화의 단어 단위 개인화가 필요하면 `word_<번호>_r*` 발화로 같은 방식을 적용할 수 있다.
 
 ### 7.2 입술 개인화 v2: 샴 네트워크 (`src/personalization/siamese.py`)
 
@@ -350,7 +371,7 @@ def decide(face: FaceScore, lip: LipReadResult, personal: PersonalScore | None) 
 ```yaml
 face_thr: 0.40          # 유림: buffalo_l 검증셋에서 조정
 face_min_thr: 0.30
-challenge_thr: 0.50     # 현진: 숫자 모델 검증셋에서 조정
+challenge_thr: 0.50     # 현진: 단어 모델 검증셋에서 조정
 personal_thr: 0.50      # 선형: DTW/샴 검증셋에서 조정
 fusion_weights: {face: 0.5, challenge: 0.3, personal: 0.2}
 valid_ratio_min: 0.8
@@ -360,20 +381,20 @@ valid_ratio_min: 0.8
 
 ---
 
-## 10. 인증 1회 타임라인 (목표 6초 이내) 제안
+## 10. 인증 1회 타임라인 (목표 6초 이내, 단어 3개면 약 7.5초) 제안
 
 | 시간 | 화면 | 처리 |
 |------|------|------|
 | 0.0 ~ 1.0s | "카메라를 봐 주세요" | 품질 프레임 수집, ② 얼굴 게이트 |
 | 1.0 ~ 3.0s | 고정 개인 문장 표시 | ⑤ 개인화용 발화 녹화 |
-| 3.0 ~ 6.0s | 숫자 3개를 1초 간격으로 하나씩 표시 | ④ 립리딩용 발화 녹화, 얼굴 1초 1장 |
-| 6.0s ~ | 결과 표시 | ⑥ 융합, 감사로그 |
+| 3.0 ~ 7.5s | 단어 3개를 1.5초 간격으로 하나씩 표시 | ④ 립리딩용 발화 녹화, 얼굴 1초 1장 |
+| 7.5s ~ | 결과 표시 | ⑥ 융합, 감사로그 |
 
 ---
 
 ## 11. 미정 사항 (회의에서 결정)
 
-- [ ] 챌린지 길이: 3자리 (6초 목표) vs 4자리 (보안 강화, 약 7초)
+- [ ] 챌린지 길이: 단어 3개 (약 7.5초, 392가지) vs 4개 (약 9초, 2,744가지). 단어 표시 시간(`slot_sec` 1.5초)을 줄일 수 있는지 웹캠으로 측정
 - [ ] 고정 개인 문장: 사용자가 정하나, 시스템이 문장 목록에서 배정하나
 - [ ] MediaPipe 5점 정렬 vs InsightFace 자체 검출 정렬 (유림 비교 실험 후 결정)
 - [ ] 품질 프레임 기준값 (yaw, sharpness), 입술 ROI 배율(0.8)
@@ -392,4 +413,5 @@ valid_ratio_min: 0.8
 | v0.8 | 2026-11-13 | 입술 개인화 v2 샴 네트워크 (7.2) | 김선형 |
 | v0.9 | 2026-11-23 | 가장 가까운 템플릿, 모양 증강, DTW+샴 앙상블, 다른 날 평가 (7.3) | 김선형 |
 | v1.0 | 2026-11-23 | 통합 인증 src/auth (7.4), 템플릿 갱신, DTW posvel 특징 | 김선형 |
-| v1.1 | 2026-11-30 | 개인화를 목소리로 변경, 입-소리 동기 검사 (7.5) | 김선형 |
+| v1.1 | 2026-11-30 | 챌린지 숫자 → 단어 8개 + 립리딩 "그 외" 클래스. `Challenge.digits`→`words`, `LipReadResult.pred_digits`/`per_digit_match`→`pred_words`/`per_word_match`, `utt_type="word"`, 녹화 `prompt_texts`, `slot_sec` 1.5 (2, 5, 6, 9, 10장) | 이현진 |
+| v1.2 | 2026-11-30 | 개인화를 목소리로 변경, 입-소리 동기 검사 (7.5), 통합 인증을 단어 챌린지에 맞춤 | 김선형 |

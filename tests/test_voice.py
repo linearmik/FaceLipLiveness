@@ -75,6 +75,8 @@ def test_authenticator_voice_flow(tmp_path, monkeypatch):
     fake.verify = lambda user_id, faces: FaceScore(user_id, 0.9, 0.85, True)
     monkeypatch.setitem(sys.modules, "src.face", fake)
     monkeypatch.setattr(src, "face", fake, raising=False)
+    import src.lipreading
+    monkeypatch.setattr(src.lipreading, "predict", lambda *a, **k: None)  # 립리딩은 따로 테스트 (여기서는 건너뜀)
     from src.auth import Authenticator
     auth = Authenticator(personalizer=VoicePersonalizer(fake_embed), templates_path=tmp_path / "voice.npz",
                          audit_path=tmp_path / "audit.sqlite")

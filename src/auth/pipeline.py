@@ -14,7 +14,7 @@ from src.common.config import ROOT, load_config, load_thresholds
 from src.common.types import Decision, FrameResult, PersonalScore, Utterance
 from src.personalization import load_default_personalizer
 from src.preprocess import select_quality_frames
-from src.voice import crop, sync_score
+from src.voice import align_to_video, crop, sync_score
 
 CHALLENGE_ERRORS = {ChallengeExpiredError: "CHALLENGE_EXPIRED", ChallengeReusedError: "CHALLENGE_REUSED",
                     ChallengeNotFoundError: "CHALLENGE_NOT_FOUND"}
@@ -120,12 +120,14 @@ class Authenticator:
                                      self.sync_cfg.get("max_lag_frames", 5))
                 samples, keys = [speech], [user_id]
         else:
-            segments = split_challenge(utt, challenge.digits, onsets, durations, self.tail_sec, self.delay_sec)
+            segments = split_challenge(utt, challenge.words, onsets, durations, self.tail_sec, self.delay_sec)
             personal, per = self.lip_personal_score(user_id, segments)
             samples, keys = segments, [f"{user_id}:{x.label}" for x in segments]
         try:
             from src.lipreading import predict
-            lip = predict(utt, challenge, onsets[0])
+            from src.lipreading.audio import AudioTrack
+            track = AudioTrack(align_to_video(audio, sr, audio_offset), sr) if audio is not None and len(audio) else None
+            lip = predict(utt, challenge, onsets[0], audio=track)  # 모델이 없으면 입 벌림 규칙(MAR)으로 판정
         except NotImplementedError:
             lip = None  # 립리딩 모델 연결 전
         d = decide(face_score, lip, personal, self.thr, utt.valid_ratio, challenge_error,

@@ -70,6 +70,8 @@ def test_authenticator_flow_and_update(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "src.face", fake)
     import src
     monkeypatch.setattr(src, "face", fake, raising=False)
+    import src.lipreading
+    monkeypatch.setattr(src.lipreading, "predict", lambda *a, **k: None)  # 립리딩은 따로 테스트 (여기서는 건너뜀)
     from src.auth import Authenticator
     auth = Authenticator(personalizer=DTWPersonalizer(threshold=0.0), templates_path=tmp_path / "lip.npz",
                          audit_path=tmp_path / "audit.sqlite")

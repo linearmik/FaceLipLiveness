@@ -1,21 +1,30 @@
-# 챌린지 숫자 표기 + 혼동 쌍 목록
-# 혼동쌍은 혼동행렬 분석 후 갱신한다 (docs/interface.md 5장)
-korean_digits:
-  0: 공
-  1: 일
-  2: 이
-  3: 삼
-  4: 사
-  5: 오
-  6: 육
-  7: 칠
-  8: 팔
-  9: 구
+# 챌린지 단어 8개 + 혼동 쌍 + "그 외" 클래스 녹화용 단어 (docs/interface.md 5장)
+# 단어는 scripts/select_vocab.py 로 골랐다: 입 모양(비즘) 순서의 편집 거리가 가장 가까운 쌍도 4.0 이상 (src/challenge/viseme.py)
+# 번호(0~7)가 립리딩 클래스 번호이고, 8 번은 "그 외"(챌린지 단어가 아닌 발화). 번호를 바꾸면 기존 녹화 라벨과 모델이 어긋나므로 바꾸지 않는다
+words:
+  0: 자동차
+  1: 무지개
+  2: 도서관
+  3: 지하철
+  4: 두부
+  5: 연필
+  6: 눈사람
+  7: 피아노
 
-# 같은 챌린지 안에 함께 넣지 않을 숫자 쌍
-# 혼동행렬 기준 그룹: (일/이/칠), (육/구) -> 그룹 내 모든 쌍을 나열
-confusing_pairs:
-  - [1, 2]  # 일/이
-  - [1, 7]  # 일/칠
-  - [2, 7]  # 이/칠
-  - [6, 9]  # 육/구
+# 그림(영어) 표기용 로마자. 없으면 한글을 그대로 쓴다
+roman:
+  0: jadongcha
+  1: mujigae
+  2: doseogwan
+  3: jihacheol
+  4: dubu
+  5: yeonpil
+  6: nunsaram
+  7: piano
+
+# 같은 챌린지 안에 함께 넣지 않을 단어 쌍 (번호). 학습 후 혼동행렬(results/lipreading_word/train_*.json 의 confusing_pairs)로 갱신
+confusing_pairs: []
+
+# "그 외" 클래스로 녹화할 단어 (record_session.py --types other). 챌린지 단어와 입 모양이 비슷한 단어 위주
+# 예전 숫자 녹화(digit_*)도 학습 때 "그 외"로 함께 쓴다 (configs/lipreading.yaml train.digits_as_other)
+distractors: [자전거, 도시락, 지우개, 연극, 눈썹, 피자, 무궁화, 우유, 바나나, 두더지]
