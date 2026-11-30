@@ -1,5 +1,5 @@
 # 목소리 개인화 + 입-소리 동기 검사 평가 (소리를 녹음한 팀 녹화 영상 필요)
-# 목소리: 숫자 영상 소리로 등록 -> 챌린지 영상 소리로 인증. 같은 날, 처음 보는 날 사람별 EER
+# 목소리: 단어 영상 소리로 등록 -> 챌린지 영상 소리로 인증. 같은 날, 처음 보는 날 사람별 EER (예전 숫자 녹화도 등록에 씀)
 # 동기: 자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리(더빙 공격) 의 상관 점수 EER
 from __future__ import annotations
 
@@ -22,6 +22,9 @@ from src.preprocess import load_utterance  # noqa: E402
 from src.voice import clip_audio, crop, sync_score  # noqa: E402
 
 
+ENROLL_PREFIX = ("word_", "digit_")  # 단어 녹화(그 외 단어 포함) + 예전 숫자 녹화
+
+
 class CachedEmbedder:
     def __init__(self, embed):
         self.embed, self.cache = embed, {}
@@ -37,7 +40,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(ROOT / "data/processed"))
     ap.add_argument("--template", default=None, choices=[None, "mean", "nearest"], help="기본값: configs 설정")
-    ap.add_argument("--n-impostor", type=int, default=10, help="챌린지 영상이 없는 타인: 숫자 소리 3개 이어 붙인 조합 수")
+    ap.add_argument("--n-impostor", type=int, default=10, help="챌린지 영상이 없는 타인: 단어 소리 3개 이어 붙인 조합 수")
     ap.add_argument("--min-valid", type=float, default=0.8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=str(ROOT / "results/voice"))
@@ -45,9 +48,9 @@ def main() -> None:
 
     cfg = load_config("personalization")
     lead, max_lag = cfg.get("voice", {}).get("lead_sec", 0.2), cfg.get("sync", {}).get("max_lag_frames", 5)
-    clips = defaultdict(lambda: defaultdict(lambda: {"digit": [], "challenge": []}))  # 화자 -> 세션 -> 종류 -> [(발화, 소리, sr, 어긋남)]
+    clips = defaultdict(lambda: defaultdict(lambda: {"enroll": [], "challenge": []}))  # 화자 -> 세션 -> 종류 -> [(발화, 소리, sr, 어긋남, 말소리)]
     for p in sorted(Path(args.data).rglob("*.npz")):
-        if not p.name.startswith(("digit_", "challenge_")):
+        if not p.name.startswith(ENROLL_PREFIX + ("challenge_",)):
             continue
         u = load_utterance(p)
         a = clip_audio(p, u.meta)
@@ -55,12 +58,12 @@ def main() -> None:
             continue
         x, sr, off = a
         speech = crop(x, sr, off, max(0.0, (u.meta.get("prompt_onsets_sec") or [0.0])[0] - lead))
-        clips[u.speaker_id][p.parent.name][u.utt_type if u.utt_type == "challenge" else "digit"].append((u, x, sr, off, speech))
+        clips[u.speaker_id][p.parent.name]["challenge" if u.utt_type == "challenge" else "enroll"].append((u, x, sr, off, speech))
     if not clips:
         sys.exit("소리(.wav)가 있는 영상이 없습니다. 새 녹화 도구로 소리와 함께 찍고 전처리해 주세요.")
     speakers = sorted(clips)
     print("소리 있는 영상: " + " | ".join(
-        f"{s} " + ", ".join(f"{sess[4:8]} 숫자 {len(v['digit'])} 챌린지 {len(v['challenge'])}" for sess, v in sorted(ss.items()))
+        f"{s} " + ", ".join(f"{sess[4:8]} 등록용 {len(v['enroll'])} 챌린지 {len(v['challenge'])}" for sess, v in sorted(ss.items()))
         for s, ss in clips.items()))
 
     model = load_default_personalizer("voice")
@@ -78,7 +81,7 @@ def main() -> None:
             if ch:
                 src[other] += ch
             else:
-                dg = [c[4] for s in clips[other].values() for c in s["digit"]]
+                dg = [c[4] for s in clips[other].values() for c in s["enroll"]]
                 for _ in range(args.n_impostor if len(dg) >= n_len else 0):
                     src[f"{other}조합"].append(np.concatenate(rng.sample(dg, n_len)))
         for v in src.values():
@@ -86,13 +89,13 @@ def main() -> None:
         return out, src
 
     rows = []
-    print("\n[목소리 개인화] 숫자 영상 소리로 등록 -> 챌린지 영상 소리로 인증")
+    print("\n[목소리 개인화] 단어 영상 소리로 등록 -> 챌린지 영상 소리로 인증")
     for kind in ("같은 날", "처음 보는 날"):
         g_all, i_all = [], []
         for owner in speakers:
             imp, src = impostors(owner)
             for ea in sorted(clips[owner]):
-                enroll = [c[4] for c in clips[owner][ea]["digit"]]
+                enroll = [c[4] for c in clips[owner][ea]["enroll"]]
                 if not enroll:
                     continue
                 model.enroll(owner, enroll)
@@ -117,7 +120,7 @@ def main() -> None:
             print(f"  -> {kind} 사람별 EER 평균 {np.mean([r['eer'] for r in sel]):.1%}, 합친 EER {e:.1%}, 합친 임계값 {thr:.3f}")
 
     print("\n[입-소리 동기] 자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리 (더빙 공격)")
-    allc = [(s, c) for s in speakers for ss in clips[s].values() for c in ss["challenge"] + ss["digit"]]
+    allc = [(s, c) for s in speakers for ss in clips[s].values() for c in ss["challenge"] + ss["enroll"]]
     gen, imp, lags = [], [], []
     for s, (u, x, sr, off, _) in allc:
         start = max(0.0, (u.meta.get("prompt_onsets_sec") or [0.0])[0] - lead)
