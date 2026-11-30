@@ -54,15 +54,15 @@ def clip_audio(npz_or_video: str | Path, meta: dict | None = None) -> tuple[np.n
     return None
 
 
-def trim_silence(audio: np.ndarray, sr: int = SR, rel_db: float = -35.0, margin_sec: float = 0.1,
-                 frame_sec: float = 0.02) -> np.ndarray:
-    # 가장 큰 소리보다 rel_db 이상 작은 부분을 조용하다고 보고, 말한 구간들만 이어 붙임 (구간마다 앞뒤 margin 여유)
+def trim_silence(audio: np.ndarray, sr: int = SR, floor_db: float = 12.0, rel_db: float = -30.0,
+                 margin_sec: float = 0.1, frame_sec: float = 0.02) -> np.ndarray:
+    # 말한 구간만 이어 붙임: 배경 소음(하위 20%)보다 floor_db 이상 크고, 가장 큰 소리에서 rel_db 안쪽인 프레임 (앞뒤 margin 여유)
     n = max(1, int(frame_sec * sr))
     k = len(audio) // n
     if k == 0:
         return audio
     e = 10 * np.log10(np.mean(audio[:k * n].reshape(k, n) ** 2, axis=1) + 1e-10)
-    on = e > e.max() + rel_db
+    on = e > max(float(np.percentile(e, 20)) + floor_db, float(e.max()) + rel_db)
     if not on.any():
         return audio
     m = int(round(margin_sec / frame_sec))
