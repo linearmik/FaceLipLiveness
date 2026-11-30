@@ -67,6 +67,16 @@ def _build():
     return S()
 
 
+def best_device() -> str:
+    # NVIDIA GPU(실습실 서버) > 맥 GPU(Apple Silicon) > CPU
+    import torch
+    if torch.cuda.is_available():
+        return "cuda"
+    if getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 def download_weights(path: str | Path = DEFAULT_WEIGHTS) -> Path:
     path = Path(path)
     if not path.exists():
@@ -76,15 +86,30 @@ def download_weights(path: str | Path = DEFAULT_WEIGHTS) -> Path:
     return path
 
 
-@lru_cache(maxsize=1)
-def load_model(path: str = str(DEFAULT_WEIGHTS), device: str = "cpu"):
+@lru_cache(maxsize=2)
+def load_model(path: str = str(DEFAULT_WEIGHTS), device: str | None = None):
     import torch
+    device = device or best_device()
     model = _build()
     state = torch.load(download_weights(path), map_location="cpu")
     own = model.state_dict()
     for k, v in state.items():
         own[k].copy_(v)
     return model.to(device).eval()
+
+
+def _run(fn, x):
+    # GPU 에서 계산하고 결과는 CPU 로. 맥 GPU 가 지원하지 않는 연산이면 모델을 CPU 로 옮겨 다시 계산
+    model = fn.__self__
+    dev = next(model.parameters()).device
+    try:
+        return fn(x.to(dev)).cpu()
+    except (RuntimeError, NotImplementedError):
+        if dev.type == "cpu":
+            raise
+        print(f"[warn] {dev.type} 에서 SyncNet 계산 실패, CPU 로 계산합니다.")
+        model.to("cpu")
+        return getattr(model, fn.__name__)(x)
 
 
 def mfcc(audio: np.ndarray, sr: int) -> np.ndarray:
@@ -112,7 +137,7 @@ def lip_feats(crops: np.ndarray, model=None, batch: int = 20):
     with torch.no_grad():
         for i in range(0, len(crops) - 4, batch):
             idx = range(i, min(len(crops) - 4, i + batch))
-            out.append(model.forward_lip(torch.cat([im[:, :, v:v + 5] for v in idx])))
+            out.append(_run(model.forward_lip, torch.cat([im[:, :, v:v + 5] for v in idx])))
     return torch.cat(out) if out else torch.zeros(0, 1024)
 
 
@@ -127,7 +152,7 @@ def aud_feats(audio: np.ndarray, sr: int, offset_sec: float, n_frames: int, mode
     with torch.no_grad():
         for i in range(0, max(0, n), batch):
             idx = range(i, min(n, i + batch))
-            out.append(model.forward_aud(torch.cat([au[:, :, :, v * 4:v * 4 + 20] for v in idx])))
+            out.append(_run(model.forward_aud, torch.cat([au[:, :, :, v * 4:v * 4 + 20] for v in idx])))
     return torch.cat(out) if out else torch.zeros(0, 1024)
 
 

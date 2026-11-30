@@ -29,6 +29,9 @@ def main() -> None:
     ap.add_argument("--no-syncnet", action="store_true")
     args = ap.parse_args()
 
+    if not args.no_syncnet:
+        from src.voice.syncnet import best_device
+        print(f"SyncNet 계산 장치: {best_device()} (cuda = NVIDIA GPU, mps = 맥 GPU)")
     clips = []
     lmk = FaceLandmarker(video_mode=True)
     try:
