@@ -31,7 +31,7 @@ def test_wav_roundtrip_and_crop(tmp_path):
 
 
 def test_voice_personalizer_separates_and_updates(tmp_path):
-    p = VoicePersonalizer(fake_embed, threshold=0.9)
+    p = VoicePersonalizer(fake_embed, threshold=0.9, chunk_sec=0)
     p.enroll("A", [tone(200, seed=i) for i in range(3)])
     p.enroll("B", [tone(600, seed=i) for i in range(3)])
     assert p.score("A", tone(200, seed=9)).score > p.score("A", tone(600, seed=9)).score
@@ -95,3 +95,15 @@ def test_authenticator_voice_flow(tmp_path, monkeypatch):
     assert "AV_SYNC_FAIL" in d2.reasons
     d3, _ = auth.authenticate("S001", utt, frames, ch, [0.5, 1.5, 2.5], [1.0] * 3, update=False)
     assert "PERSONAL_MISMATCH" in d3.reasons and "AV_SYNC_FAIL" in d3.reasons
+
+
+def test_trim_and_chunked_enroll():
+    from src.voice import trim_silence
+    x = np.concatenate([np.zeros(SR, np.float32), tone(300, 0.5), np.zeros(SR, np.float32), tone(300, 0.5)])
+    t = trim_silence(x, SR)
+    assert 1.0 * SR <= len(t) <= 1.6 * SR
+    clips = [np.concatenate([np.zeros(SR, np.float32), tone(200, 0.5, seed=i), np.zeros(SR, np.float32)])
+             for i in range(12)]
+    p = VoicePersonalizer(fake_embed, chunk_sec=3.0)
+    p.enroll("A", clips)
+    assert p.n_base["A"] == 2 and p.clips["A"].shape[0] == 2

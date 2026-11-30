@@ -4,6 +4,8 @@ voice:
   source: speechbrain/spkrec-ecapa-voxceleb
   savedir: models/ecapa
   template: mean               # mean | nearest
+  chunk_sec: 3.0               # 등록: 숫자 소리의 말소리만 이어 붙여 3초 덩어리로 임베딩 (0 이면 영상마다)
+  trim: true                   # 조용한 부분 잘라내고 임베딩
   lead_sec: 0.2                # 첫 숫자가 뜨기 이 시간 전부터 소리 사용
 sync:
   max_lag_frames: 5            # 입과 소리가 이만큼(25fps 기준) 어긋나도 허용

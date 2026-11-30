@@ -17,7 +17,7 @@ def load_default_personalizer(method: str | None = None, threshold: float | None
         from src.voice.embed import EcapaEmbedder
         v = cfg.get("voice", {})
         emb = EcapaEmbedder(v.get("source", "speechbrain/spkrec-ecapa-voxceleb"), ROOT / v.get("savedir", "models/ecapa"))
-        return VoicePersonalizer(emb, thr, v.get("template", "mean"))
+        return VoicePersonalizer(emb, thr, v.get("template", "mean"), v.get("chunk_sec", 3.0), v.get("trim", True))
     feat = cfg["dtw"].get("feat", "pos")
     mu = sd = None
     if feat == "posvel":

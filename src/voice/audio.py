@@ -54,6 +54,22 @@ def clip_audio(npz_or_video: str | Path, meta: dict | None = None) -> tuple[np.n
     return None
 
 
+def trim_silence(audio: np.ndarray, sr: int = SR, rel_db: float = -35.0, margin_sec: float = 0.1,
+                 frame_sec: float = 0.02) -> np.ndarray:
+    # 가장 큰 소리보다 rel_db 이상 작은 부분을 조용하다고 보고, 말한 구간들만 이어 붙임 (구간마다 앞뒤 margin 여유)
+    n = max(1, int(frame_sec * sr))
+    k = len(audio) // n
+    if k == 0:
+        return audio
+    e = 10 * np.log10(np.mean(audio[:k * n].reshape(k, n) ** 2, axis=1) + 1e-10)
+    on = e > e.max() + rel_db
+    if not on.any():
+        return audio
+    m = int(round(margin_sec / frame_sec))
+    keep = np.convolve(on.astype(float), np.ones(2 * m + 1), "same") > 0
+    return audio[:k * n].reshape(k, n)[keep].reshape(-1)
+
+
 class MicRecorder:
     # 녹화와 동시에 마이크 녹음, start_time 은 time.perf_counter 기준 (영상 시각과 맞추는 데 씀)
     def __init__(self, sr: int = SR, device=None):
