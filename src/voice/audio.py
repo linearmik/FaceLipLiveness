@@ -1,4 +1,4 @@
-# 마이크 녹음, wav 읽기/쓰기, 영상 시간축에 맞춰 자르기 (16kHz 모노)
+# 마이크 녹음, wav, 영상 시간축 맞추기 (16kHz 모노)
 from __future__ import annotations
 
 import json
@@ -31,14 +31,13 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
 
 
 def crop(audio: np.ndarray, sr: int, offset_sec: float, start_sec: float, end_sec: float | None = None) -> np.ndarray:
-    # 영상 첫 프레임 기준 시각 [start, end) 의 소리. offset = 소리 시작 시각 - 영상 첫 프레임 시각
+    # offset = 소리 시작 시각 - 영상 첫 프레임 시각
     a = max(0, int(round((start_sec - offset_sec) * sr)))
     b = len(audio) if end_sec is None else max(a, int(round((end_sec - offset_sec) * sr)))
     return audio[a:b]
 
 
 def clip_audio(npz_or_video: str | Path, meta: dict | None = None) -> tuple[np.ndarray, int, float] | None:
-    # 전처리 폴더의 .wav 를 먼저 찾고, 없으면 원본 영상 옆 .wav (없으면 None)
     p = Path(npz_or_video)
     cands = [p.with_suffix(".wav")]
     if meta and meta.get("source"):
@@ -56,7 +55,7 @@ def clip_audio(npz_or_video: str | Path, meta: dict | None = None) -> tuple[np.n
 
 def trim_silence(audio: np.ndarray, sr: int = SR, floor_db: float = 12.0, rel_db: float = -30.0,
                  margin_sec: float = 0.1, frame_sec: float = 0.02) -> np.ndarray:
-    # 말한 구간만 이어 붙임: 배경 소음(하위 20%)보다 floor_db 이상 크고, 가장 큰 소리에서 rel_db 안쪽인 프레임 (앞뒤 margin 여유)
+    # 배경 소음(하위 20%) 기준으로 말한 구간만 남김 (최대 소리 기준만 쓰면 카페 소음도 말로 잡힘)
     n = max(1, int(frame_sec * sr))
     k = len(audio) // n
     if k == 0:
@@ -71,7 +70,6 @@ def trim_silence(audio: np.ndarray, sr: int = SR, floor_db: float = 12.0, rel_db
 
 
 def align_to_video(audio: np.ndarray, sr: int, offset_sec: float) -> np.ndarray:
-    # 영상 첫 프레임 = 0초가 되게 맞춘 소리 (소리가 늦게 시작했으면 앞을 0으로 채움)
     n = int(round(abs(offset_sec) * sr))
     if offset_sec >= 0:
         return np.concatenate([np.zeros(n, np.float32), audio.astype(np.float32)])
@@ -79,7 +77,7 @@ def align_to_video(audio: np.ndarray, sr: int, offset_sec: float) -> np.ndarray:
 
 
 class MicRecorder:
-    # 녹화와 동시에 마이크 녹음, start_time 은 time.perf_counter 기준 (영상 시각과 맞추는 데 씀)
+    # start_time 은 영상과 같은 time.perf_counter 기준
     def __init__(self, sr: int = SR, device=None):
         self.sr, self.device = sr, device
         self.chunks: list[np.ndarray] = []

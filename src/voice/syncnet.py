@@ -1,5 +1,4 @@
-# 입-소리 동기 검사 (SyncNet, Chung & Zisserman 2016): 얼굴 영상 5프레임과 같은 0.2초 소리(MFCC)가 맞는지 학습된 모델로 판단
-# 코드 구조와 평가 방식은 joonson/syncnet_python (MIT), 가중치 syncnet_v2.model 은 VGG 배포본 (연구용, CC BY)
+# SyncNet 입-소리 동기 (Chung & Zisserman 2016). 구조는 joonson/syncnet_python (MIT), 가중치는 VGG 배포 (연구용, CC BY)
 from __future__ import annotations
 
 import urllib.request
@@ -18,7 +17,7 @@ CROP_SIZE = 224
 
 
 def face_crop(frame_bgr: np.ndarray, bbox: np.ndarray, cs: float = 0.4) -> np.ndarray:
-    # syncnet_python 과 같은 자르기: 얼굴 상자 크기 기준으로 아래쪽을 더 넉넉하게, 224x224
+    # syncnet_python 과 같은 자르기 (학습 때와 같아야 함)
     x1, y1, x2, y2 = bbox
     bs = max(x2 - x1, y2 - y1) / 2
     my, mx = (y1 + y2) / 2, (x1 + x2) / 2
@@ -68,7 +67,6 @@ def _build():
 
 
 def best_device() -> str:
-    # NVIDIA GPU(실습실 서버) > 맥 GPU(Apple Silicon) > CPU
     import torch
     if torch.cuda.is_available():
         return "cuda"
@@ -78,7 +76,7 @@ def best_device() -> str:
 
 
 def download_weights(path: str | Path = DEFAULT_WEIGHTS) -> Path:
-    # 임시 파일로 끝까지 받은 뒤 크기를 확인하고 이름을 바꿈 (중간에 끊기면 깨진 파일이 남지 않게)
+    # 끊기면 깨진 파일이 남지 않게 .part 로 받고 크기 확인 후 이름 변경
     path = Path(path)
     if path.exists():
         return path
@@ -112,7 +110,7 @@ def load_model(path: str = str(DEFAULT_WEIGHTS), device: str | None = None):
 
 
 def _run(fn, x):
-    # GPU 에서 계산하고 결과는 CPU 로. 맥 GPU 가 지원하지 않는 연산이면 모델을 CPU 로 옮겨 다시 계산
+    # 맥 GPU(mps)가 지원하지 않는 연산이면 CPU 로 다시 계산
     model = fn.__self__
     dev = next(model.parameters()).device
     try:
@@ -126,13 +124,12 @@ def _run(fn, x):
 
 
 def mfcc(audio: np.ndarray, sr: int) -> np.ndarray:
-    # (13, 100fps) syncnet_python 과 같은 MFCC (int16 크기의 소리 기준)
+    # 학습 때처럼 int16 크기 소리로 계산 (13, 100fps)
     import python_speech_features
     return np.asarray(python_speech_features.mfcc(audio.astype(np.float64) * 32768.0, sr)).T
 
 
 def crops_array(frames) -> np.ndarray:
-    # FrameResult 목록 -> (T, 224, 224, 3). 얼굴을 못 찾은 프레임은 직전 얼굴(없으면 회색)로 채움
     out, last = [], np.full((CROP_SIZE, CROP_SIZE, 3), 110, np.uint8)
     for r in frames:
         if getattr(r, "sync_crop", None) is not None:
@@ -142,7 +139,6 @@ def crops_array(frames) -> np.ndarray:
 
 
 def lip_feats(crops: np.ndarray, model=None, batch: int = 20):
-    # (T, 224, 224, 3) -> (T-4, 1024): 프레임 i 부터 5프레임씩
     import torch
     model = model or load_model()
     im = torch.from_numpy(np.ascontiguousarray(crops.transpose(3, 0, 1, 2))).float()[None]
@@ -155,7 +151,7 @@ def lip_feats(crops: np.ndarray, model=None, batch: int = 20):
 
 
 def aud_feats(audio: np.ndarray, sr: int, offset_sec: float, n_frames: int, model=None, batch: int = 20):
-    # 영상 프레임 i 에 맞는 0.2초 소리 -> (n, 1024). 소리는 영상 0초에 맞춘 뒤 MFCC (영상 1프레임 = MFCC 4칸)
+    # 영상 1프레임 = MFCC 4칸
     import torch
     model = model or load_model()
     cc = mfcc(align_to_video(audio, sr, offset_sec), sr)
@@ -170,7 +166,7 @@ def aud_feats(audio: np.ndarray, sr: int, offset_sec: float, n_frames: int, mode
 
 
 def conf_from_feats(lip, aud, start_frame: int = 0, vshift: int = 15) -> tuple[float, int]:
-    # 반환: (확신도, 어긋남 프레임). 확신도 = 어긋남별 평균 거리의 중앙값 - 최솟값 (클수록 입과 소리가 맞음)
+    # 확신도 = 어긋남별 평균 거리의 중앙값 - 최솟값 (클수록 입과 소리가 맞음)
     import torch
     T = min(len(lip), len(aud))
     if T - start_frame < 5:

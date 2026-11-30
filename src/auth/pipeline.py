@@ -1,4 +1,4 @@
-# 인증 전체 흐름: 얼굴 인식 -> 챌린지 확인 -> 숫자별 입술 개인화 -> 립리딩(있으면) -> 판정 -> 템플릿 갱신 -> 감사로그
+# 인증 흐름: 얼굴 -> 챌린지 -> 개인화(목소리) + 입-소리 동기 -> 립리딩 -> 판정 -> 템플릿 갱신 -> 감사로그
 from __future__ import annotations
 
 from pathlib import Path
@@ -28,7 +28,7 @@ def consume_challenge(store: ChallengeStore, challenge_id: str) -> tuple[Challen
 
 
 def face_samples(frames: list[FrameResult], face_cfg: dict, fps: float = 25.0) -> list[np.ndarray]:
-    # 품질 상위 프레임 + 1초에 1장 (발화 도중 사람이 바뀌는지 min_similarity 로 확인)
+    # 1초에 1장은 발화 도중 사람이 바뀌는지 보려고 (min_similarity)
     best = select_quality_frames(frames, face_cfg.get("quality_frames", 5), face_cfg.get("max_abs_yaw", 20.0),
                                  face_cfg.get("min_sharpness", 20.0))
     step = max(1, int(round(fps)))
@@ -42,7 +42,6 @@ def face_samples(frames: list[FrameResult], face_cfg: dict, fps: float = 25.0) -
 
 
 class Authenticator:
-    # 개인화 = configs/personalization.yaml 의 model (기본 voice). 입술 방법(dtw 등)은 1차 시도로 남겨 둠
     def __init__(self, personalizer=None, templates_path: str | Path | None = None,
                  audit_path: str | Path = ROOT / "data/enrolled/audit.sqlite",
                  delay_sec: float | None = None, tail_sec: float | None = None):
@@ -136,9 +135,9 @@ class Authenticator:
             from src.lipreading import predict
             from src.lipreading.audio import AudioTrack
             track = AudioTrack(align_to_video(audio, sr, audio_offset), sr) if audio is not None and len(audio) else None
-            lip = predict(utt, challenge, onsets[0], audio=track)  # 모델이 없으면 입 벌림 규칙(MAR)으로 판정
+            lip = predict(utt, challenge, onsets[0], audio=track)
         except NotImplementedError:
-            lip = None  # 립리딩 모델 연결 전
+            lip = None
         d = decide(face_score, lip, personal, self.thr, utt.valid_ratio, challenge_error,
                    sync if self.is_voice else None, require_sync=self.is_voice)
         if per:

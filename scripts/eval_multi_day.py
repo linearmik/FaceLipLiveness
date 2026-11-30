@@ -21,7 +21,6 @@ from src.preprocess import load_utterance  # noqa: E402
 
 
 def load_all(root: Path, min_valid: float):
-    # {화자: {세션: {"digit": {숫자: [발화]}, "challenge": [발화]}}}
     out = defaultdict(lambda: defaultdict(lambda: {"digit": defaultdict(list), "challenge": []}))
     for p in sorted(root.rglob("*.npz")):
         if not p.name.startswith(("digit_", "challenge_")):
@@ -105,7 +104,7 @@ def main() -> None:
             for owner, (test, _) in todo.items():
                 score = lambda segs: float(np.mean([model.score(f"{owner}:{x.label}", x).score for x in segs]))
                 g = [score(seg_cache[id(c)]) for c in data[owner][test]["challenge"]]
-                src = defaultdict(list)  # 타인 점수 출처별: 다른 사람 이름 (챌린지) / 이름+조합 (숫자 영상 조합)
+                src = defaultdict(list)
                 for other in speakers:
                     if other == owner:
                         continue

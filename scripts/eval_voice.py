@@ -1,6 +1,4 @@
-# 목소리 개인화 + 입-소리 동기 검사 평가 (소리를 녹음한 팀 녹화 영상 필요)
-# 목소리: 단어 영상 소리로 등록 -> 챌린지 영상 소리로 인증. 같은 날, 처음 보는 날 사람별 EER (예전 숫자 녹화도 등록에 씀)
-# 동기: 자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리(더빙 공격) 의 상관 점수 EER
+# 목소리 개인화(단어 소리 등록 -> 챌린지 소리 인증)와 입-소리 동기(자기 소리 vs 다른 사람 소리) 평가
 from __future__ import annotations
 
 import argparse
@@ -22,7 +20,7 @@ from src.preprocess import load_utterance  # noqa: E402
 from src.voice import clip_audio, crop, sync_score  # noqa: E402
 
 
-ENROLL_PREFIX = ("word_", "digit_")  # 단어 녹화(그 외 단어 포함) + 예전 숫자 녹화
+ENROLL_PREFIX = ("word_", "digit_")
 
 
 class CachedEmbedder:
@@ -48,7 +46,7 @@ def main() -> None:
 
     cfg = load_config("personalization")
     lead, max_lag = cfg.get("voice", {}).get("lead_sec", 0.2), cfg.get("sync", {}).get("max_lag_frames", 5)
-    clips = defaultdict(lambda: defaultdict(lambda: {"enroll": [], "challenge": []}))  # 화자 -> 세션 -> 종류 -> [(발화, 소리, sr, 어긋남, 말소리)]
+    clips = defaultdict(lambda: defaultdict(lambda: {"enroll": [], "challenge": []}))
     for p in sorted(Path(args.data).rglob("*.npz")):
         if not p.name.startswith(ENROLL_PREFIX + ("challenge_",)):
             continue

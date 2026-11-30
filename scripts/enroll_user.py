@@ -1,4 +1,4 @@
-# 사용자 등록: 단어(예전 숫자) 녹화 영상으로 얼굴 템플릿 + 개인화 템플릿 (목소리 또는 숫자별 입술), 여러 세션을 주면 여러 날 등록
+# 사용자 등록: 얼굴 + 개인화(목소리 또는 입술) 템플릿, 여러 세션을 주면 여러 날 등록
 from __future__ import annotations
 
 import argparse
@@ -30,7 +30,6 @@ def main() -> None:
     user_dir = Path(args.processed) / args.user
     sessions = args.sessions.split(",") if args.sessions else sorted(p.name for p in user_dir.iterdir() if p.is_dir())
     auth = Authenticator()
-    # 목소리: 단어 녹화(그 외 단어 포함)와 예전 숫자 녹화 모두 / 입술: 숫자 녹화만 (숫자별 템플릿)
     patterns = ("word_*.npz", "digit_*.npz") if auth.is_voice else ("digit_*.npz",)
     picked: list[tuple[Path, object]] = []
     for sess in sessions:

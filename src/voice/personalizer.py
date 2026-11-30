@@ -1,4 +1,4 @@
-# 목소리 개인화: 등록 소리들의 화자 임베딩과 코사인 유사도 (말한 내용과 상관없이 비교)
+# 목소리 개인화: ECAPA 화자 임베딩 코사인 (말한 내용과 무관)
 from __future__ import annotations
 
 import json
@@ -29,7 +29,7 @@ class VoicePersonalizer:
         return np.stack([self.embed(self._clean(a), SR) for a in audios])
 
     def _chunks(self, audios: list[np.ndarray]) -> list[np.ndarray]:
-        # 짧은 숫자 소리들의 말소리만 이어 붙여 chunk_sec 이상 덩어리로 (화자 모델은 3초 이상에서 안정적)
+        # 화자 모델은 3초 이상에서 안정적이라 짧은 단어 소리를 이어 붙임
         out, buf, n = [], [], int(self.chunk_sec * SR)
         for a in audios:
             buf.append(self._clean(a))
@@ -51,7 +51,6 @@ class VoicePersonalizer:
         self.n_base[user_id] = len(chunks)
 
     def add_templates(self, user_id: str, audios: list[np.ndarray], max_templates: int = 40) -> None:
-        # 템플릿 갱신: 처음 등록분은 남기고, 추가분은 오래된 것부터 교체
         e, base = self.clips[user_id], self.n_base.get(user_id, len(self.clips[user_id]))
         e = np.concatenate([e, self._emb(audios)])
         keep = max(max_templates, base)

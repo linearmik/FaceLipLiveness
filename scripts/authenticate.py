@@ -27,7 +27,7 @@ def from_video(path: Path, user: str):
     side = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     if side.get("utt_type") != "challenge":
         sys.exit(f"챌린지 영상이 아닙니다: {path}")
-    words = side.get("words", side.get("digits"))  # 예전 숫자 챌린지 녹화도 읽음
+    words = side.get("words", side.get("digits"))
     ch = Challenge(challenge_id=f"file:{path.name}", words=list(words), text=side.get("text", ""),
                    slot_sec=side.get("slot_sec", 1.0), created_at=0.0, expires_at=float("inf"))
     utt, frames = process_video_full(path, "challenge", side["label"], user, meta=side, sync_crops=_use_syncnet())
