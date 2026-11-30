@@ -7,6 +7,7 @@ from src.challenge.generator import (
     consume,
     generate,
     pick_digits,
+    pick_words,
 )
 from src.common.types import Challenge
 
@@ -20,4 +21,5 @@ __all__ = [
     "generate",
     "consume",
     "pick_digits",
+    "pick_words",
 ]

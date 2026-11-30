@@ -1,5 +1,5 @@
 # 립리딩 결과 그림/표 만들기 (로직은 src/lipreading/report.py)
-# 사용: python scripts/plot_lipreading.py   -> results/lipreading/figures/ 에 PNG 와 summary.md
+# 사용: python scripts/plot_lipreading.py   -> results/lipreading_word/figures/ 에 PNG 와 summary.md
 from __future__ import annotations
 
 import argparse
@@ -14,9 +14,9 @@ from src.lipreading.report import make_report  # noqa: E402
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--results", default=str(ROOT / "results/lipreading"))
+    ap.add_argument("--results", default=str(ROOT / "results/lipreading_word"))
     ap.add_argument("--probe", default=str(ROOT / "results/probe_frontend/probe.json"))
-    ap.add_argument("--out", default=str(ROOT / "results/lipreading/figures"))
+    ap.add_argument("--out", default=str(ROOT / "results/lipreading_word/figures"))
     args = ap.parse_args()
     made = make_report(args.results, args.probe, args.out)
     if not made:

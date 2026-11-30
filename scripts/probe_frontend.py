@@ -1,4 +1,4 @@
-# OLKAVS 프런트엔드 특징이 숫자 구분에 쓸 만한지 확인 (로직은 src/lipreading/probe.py, inputs.py)
+# OLKAVS 프런트엔드 특징이 단어(+ 그 외) 구분에 쓸 만한지 확인 (로직은 src/lipreading/probe.py, inputs.py)
 # 사용: python scripts/probe_frontend.py --data data/processed --sizes 96 224
 from __future__ import annotations
 
@@ -12,10 +12,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src.challenge.vocab import load_vocab  # noqa: E402
 from src.common.config import load_config  # noqa: E402
 from src.data import build_index  # noqa: E402
 from src.lipreading.frontend import load_olkavs_frontend  # noqa: E402
-from src.lipreading.inputs import CLIP_FRAMES, extract_clip, to_olkavs_tensor  # noqa: E402
+from src.lipreading.dataset import record_label  # noqa: E402
+from src.lipreading.inputs import extract_clip, to_olkavs_tensor  # noqa: E402
 from src.lipreading.probe import clip_embedding, evaluate  # noqa: E402
 
 
@@ -33,9 +35,11 @@ def main() -> None:
 
     if not Path(args.weights).exists():
         sys.exit(f"가중치가 없습니다: {args.weights}")
-    records = [r for r in build_index(args.data, utt_type="digit") if r.label.isdigit() and len(r.label) == 1]
+    n_words = len(load_vocab()[0])
+    other_digits = cfg["train"].get("digits_as_other", False)
+    records = [r for r in build_index(args.data) if record_label(r, n_words, other_digits) is not None]
     if not records:
-        sys.exit(f"숫자 발화(digit_<0~9>_r<회차>.npz)가 없습니다: {args.data}")
+        sys.exit(f"단어 발화(word_<번호>_r<회차>.npz, word_other_r<회차>.npz)가 없습니다: {args.data}")
 
     clips, labels, speakers, repeats, skipped = [], [], [], [], 0
     for r in records:
@@ -43,8 +47,8 @@ def main() -> None:
         if not utt.is_usable(args.min_valid):
             skipped += 1
             continue
-        clips.append(extract_clip(utt, CLIP_FRAMES, int(round(cfg.get("delay_sec", 0.0) * utt.fps))))  # 학습/인증과 같은 위치
-        labels.append(int(r.label))
+        clips.append(extract_clip(utt, cfg["clip_frames"], int(round(cfg.get("delay_sec", 0.0) * utt.fps))))  # 학습/인증과 같은 위치
+        labels.append(record_label(r, n_words, other_digits))
         speakers.append(r.speaker_id)
         repeats.append(r.repeat)
     y, speakers, repeats = np.array(labels), np.array(speakers), np.array(repeats)
@@ -54,18 +58,18 @@ def main() -> None:
     groups = speakers if by_speaker else repeats
     print(f"클립 {len(y)}개 (얼굴 추적 실패로 제외 {skipped}개), 화자 {len(set(speakers.tolist()))}명, "
           f"분할 기준: {'화자' if by_speaker else '회차 (화자 1명이라 화자 독립 평가가 아님)'}")
-    print("숫자별 개수:", {int(c): int((y == c).sum()) for c in sorted(set(y.tolist()))})
+    print(f"클래스별 개수 (단어 0~{n_words - 1}, {n_words} 그 외):", {int(c): int((y == c).sum()) for c in sorted(set(y.tolist()))})
 
     model = load_olkavs_frontend(args.weights)
     results = {}
     for size in args.sizes:
         feats = np.stack([clip_embedding(model, to_olkavs_tensor(c, size)) for c in clips])
-        res = evaluate(feats, y, groups)
+        res = evaluate(feats, y, groups, n_words + 1)
         res["split_by"] = "speaker" if by_speaker else "repeat"
         results[str(size)] = res
         print(f"\n[{size}x{size}] 우연 {res['chance']:.0%} | 센트로이드 {res['centroid_acc']:.1%} | "
               f"선형 {res['linear_acc']:.1%}")
-        print("  숫자별(선형):", {d: f"{a:.0%}" for d, a in res["linear_per_digit"].items()})
+        print("  클래스별(선형):", {d: f"{a:.0%}" for d, a in res["linear_per_class"].items()})
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

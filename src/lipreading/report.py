@@ -1,5 +1,5 @@
-# ④ 립리딩 결과 그림/표: 학습 결과(results/lipreading/train_*.json)와 probe 결과(results/probe_frontend/probe.json)를 읽어
-# 혼동행렬, 숫자별 정확도 비교, 학습 곡선 PNG 와 요약 표(markdown)를 만든다
+# ④ 립리딩 결과 그림/표: 학습 결과(results/lipreading_word/train_*.json)와 probe 결과(results/probe_frontend/probe.json)를 읽어
+# 혼동행렬, 클래스(단어 + 그 외)별 정확도 비교, 학습 곡선 PNG 와 요약 표(markdown)를 만든다
 from __future__ import annotations
 
 import json
@@ -7,10 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
+from src.challenge.vocab import load_roman, load_vocab
 from src.lipreading.evaluate import confusing_pairs
 
-KOREAN = ["공", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"]   # summary.md (보고서 본문 표)
-ROMAN = ["gong", "il", "i", "sam", "sa", "o", "yuk", "chil", "pal", "gu"]   # 그림 (영어)
+# 클래스 번호 순서: 단어 0~7, 마지막 "그 외"
+KOREAN = [w for _, w in sorted(load_vocab()[0].items())] + ["그 외"]   # summary.md (보고서 본문 표)
+ROMAN = [w for _, w in sorted(load_roman().items())] + ["other"]       # 그림 (영어)
 
 # 색: 카테고리 슬롯 순서 고정 (모델 비교 순서가 바뀌어도 같은 모델은 같은 색)
 SERIES_COLOR = {"olkavs": "#2a78d6", "scratch": "#eb6834", "probe": "#1baf7a", "olkavs_av": "#eda100"}
@@ -36,7 +38,7 @@ def load_results(results_dir: str | Path, probe_path: str | Path | None = None) 
         if probe:
             size, best = max(probe.items(), key=lambda kv: kv[1]["linear_acc"])
             out["probe"] = {"eval": {"acc": best["linear_acc"], "n": best["n"], "confusion": best["linear_confusion"],
-                                     "per_digit": {int(k): v for k, v in best["linear_per_digit"].items()},
+                                     "per_class": {int(k): v for k, v in best["linear_per_class"].items()},
                                      "confusing_pairs": confusing_pairs(best["linear_confusion"])},
                             "input_size": int(size), "split_by": best.get("split_by")}
     return out
@@ -63,52 +65,54 @@ def _setup():
 
 
 def plot_confusion(cm, title: str, path: Path) -> None:
-    # 행 정규화(실제 숫자별 비율), 칸 안에는 개수. 대각선 밖이 진할수록 혼동이 크다
+    # 행 정규화(실제 클래스별 비율), 칸 안에는 개수. 대각선 밖이 진할수록 혼동이 크다
     plt = _setup()
     from matplotlib.colors import LinearSegmentedColormap
 
     cm = np.asarray(cm)
     rate = cm / np.maximum(cm.sum(1, keepdims=True), 1)
-    fig, ax = plt.subplots(figsize=(6.4, 5.6))
+    n = len(cm)
+    fig, ax = plt.subplots(figsize=(6.8, 5.8))
     im = ax.imshow(rate, cmap=LinearSegmentedColormap.from_list("seq", SEQ), vmin=0, vmax=1)
     for i in range(len(cm)):
         for j in range(len(cm)):
             if cm[i, j]:
                 ax.text(j, i, str(cm[i, j]), ha="center", va="center", fontsize=8,
                         color="#ffffff" if rate[i, j] > 0.5 else INK)
-    ticks = [f"{d}\n{ROMAN[d]}" for d in range(10)]
-    ax.set_xticks(range(10), ticks)
-    ax.set_yticks(range(10), [t.replace("\n", " ") for t in ticks])
-    ax.set_xlabel("Predicted digit")
-    ax.set_ylabel("True digit")
+    ax.set_xticks(range(n), [ROMAN[c] for c in range(n)], rotation=45, ha="right")
+    ax.set_yticks(range(n), [ROMAN[c] for c in range(n)])
+    ax.set_xlabel("Predicted word")
+    ax.set_ylabel("True word")
     ax.tick_params(length=0)
     for s in ax.spines.values():
         s.set_visible(False)
     cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-    cb.set_label("Fraction of true digit", color=INK2)
+    cb.set_label("Fraction of true word", color=INK2)
     cb.outline.set_visible(False)
     ax.set_title(title, loc="left", fontsize=11, color=INK)
     fig.savefig(path)
     plt.close(fig)
 
 
-def plot_per_digit(results: dict[str, dict], path: Path) -> None:
-    # 숫자별 정확도, 모델별 막대 묶음 + 우연 수준(10%) 기준선
+def plot_per_class(results: dict[str, dict], path: Path) -> None:
+    # 클래스(단어 + 그 외)별 정확도, 모델별 막대 묶음 + 우연 수준 기준선
     plt = _setup()
     tags = [t for t in ORDER if t in results and "eval" in results[t]]
     if not tags:
         return
+    n = len(ROMAN)
+    chance = 100 / n
     fig, ax = plt.subplots(figsize=(8.4, 3.8))
     w = 0.8 / len(tags)
     for k, tag in enumerate(tags):
-        pd = {int(d): v for d, v in results[tag]["eval"]["per_digit"].items()}
-        xs = [d + (k - (len(tags) - 1) / 2) * w for d in range(10)]
-        ax.bar(xs, [pd.get(d, 0) * 100 for d in range(10)], width=w - 0.04, color=SERIES_COLOR[tag],
+        pc = {int(c): v for c, v in results[tag]["eval"]["per_class"].items()}
+        xs = [c + (k - (len(tags) - 1) / 2) * w for c in range(n)]
+        ax.bar(xs, [pc.get(c, 0) * 100 for c in range(n)], width=w - 0.04, color=SERIES_COLOR[tag],
                label=f"{SERIES_LABEL[tag]} ({results[tag]['eval']['acc']:.0%})", zorder=2)
-    ax.axhline(10, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
-    ax.text(10.35, 12, "Chance\n10%", ha="center", va="bottom", fontsize=8, color=INK2)
-    ax.set_xlim(-0.6, 10.7)
-    ax.set_xticks(range(10), [f"{d}\n{ROMAN[d]}" for d in range(10)])
+    ax.axhline(chance, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
+    ax.text(n - 0.15, chance + 2, f"Chance\n{chance:.0f}%", ha="center", va="bottom", fontsize=8, color=INK2)
+    ax.set_xlim(-0.6, n + 0.2)
+    ax.set_xticks(range(n), [ROMAN[c] for c in range(n)], rotation=30, ha="right")
     ax.set_ylim(0, 100)
     ax.set_ylabel("Accuracy (%)")
     ax.yaxis.grid(True, color=GRID, lw=0.8, zorder=0)
@@ -143,23 +147,26 @@ def plot_history(results: dict[str, dict], path: Path) -> None:
 
 
 def summary_markdown(results: dict[str, dict]) -> str:
-    # 보고서에 붙일 표: 모델별 정확도, 혼동 쌍 후보
-    lines = ["| 모델 | 정확도 | 평가 클립 수 | 혼동 쌍 후보 |", "|---|---|---|---|"]
+    # 보고서에 붙일 표: 모델별 정확도, "그 외" 오류율, 혼동 쌍 후보
+    pct = lambda v: "-" if v is None else f"{v:.1%}"
+    lines = ["| 모델 | 정확도 | 단어 정확도 | 그 외→단어 | 단어→그 외 | 평가 클립 수 | 혼동 쌍 후보 |",
+             "|---|---|---|---|---|---|---|"]
     for tag in ORDER:
         e = results.get(tag, {}).get("eval")
         if not e:
             continue
         pairs = ", ".join(f"{KOREAN[a]}/{KOREAN[b]}" for a, b in e.get("confusing_pairs", [])) or "-"
-        lines.append(f"| {SERIES_NAME[tag]} | {e['acc']:.1%} | {e['n']} | {pairs} |")
-    lines += ["", "| 숫자 | " + " | ".join(SERIES_NAME[t] for t in ORDER if t in results) + " |",
+        lines.append(f"| {SERIES_NAME[tag]} | {e['acc']:.1%} | {pct(e.get('word_acc'))} | {pct(e.get('other_as_word'))} "
+                     f"| {pct(e.get('word_as_other'))} | {e['n']} | {pairs} |")
+    lines += ["", "| 단어 | " + " | ".join(SERIES_NAME[t] for t in ORDER if t in results) + " |",
               "|---|" + "---|" * sum(t in results for t in ORDER)]
-    for d in range(10):
+    for c in range(len(KOREAN)):
         row = []
         for t in ORDER:
             if t in results:
-                pd = {int(k): v for k, v in results[t].get("eval", {}).get("per_digit", {}).items()}
-                row.append(f"{pd[d]:.0%}" if d in pd else "-")
-        lines.append(f"| {d} {KOREAN[d]} | " + " | ".join(row) + " |")
+                pc = {int(k): v for k, v in results[t].get("eval", {}).get("per_class", {}).items()}
+                row.append(f"{pc[c]:.0%}" if c in pc else "-")
+        lines.append(f"| {c} {KOREAN[c]} | " + " | ".join(row) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -173,7 +180,7 @@ def make_report(results_dir: str | Path, probe_path: str | Path | None, out_dir:
             p = out / f"confusion_{tag}.png"
             plot_confusion(r["eval"]["confusion"], f"Confusion matrix: {SERIES_LABEL[tag]} (accuracy {r['eval']['acc']:.1%})", p)
             made.append(p)
-    for fn, name in ((plot_per_digit, "per_digit.png"), (plot_history, "history.png")):
+    for fn, name in ((plot_per_class, "per_class.png"), (plot_history, "history.png")):
         fn(results, out / name)
         if (out / name).exists():
             made.append(out / name)

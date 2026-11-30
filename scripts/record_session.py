@@ -1,4 +1,6 @@
 # 데이터 수집 녹화 도구: space 녹화, r 마지막 다시, s 건너뛰기, q 종료
+# 종류(--types): word 챌린지 단어 단독 -> word_<번호>_r1.mp4, other 챌린지에 없는 단어("그 외") -> word_other_r1.mp4,
+#   fixed 고정 개인 문장, challenge 랜덤 단어 시퀀스, digit 예전 숫자 단독 (기본값 아님)
 # 모방 녹화: --imitate S001 --fixed-text "S001의 문장" -> fixed_S001_r1.mp4
 from __future__ import annotations
 
@@ -18,11 +20,12 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from src.challenge import pick_digits  # noqa: E402
-from src.challenge.vocab import load_vocab  # noqa: E402
+from src.challenge import pick_words  # noqa: E402
+from src.challenge.vocab import KOREAN_DIGITS, OTHER_LABEL, load_distractors, load_vocab  # noqa: E402
 
-# 숫자 표기 + 혼동쌍은 configs/challenge_vocab.yaml 에서 관리
-KOREAN_DIGITS, _ = load_vocab()
+# 단어 표기 + 혼동쌍 + "그 외" 단어는 configs/challenge_vocab.yaml 에서 관리
+WORDS, _ = load_vocab()
+DISTRACTORS = load_distractors()
 
 FONT_CANDIDATES = [
     "/System/Library/Fonts/AppleSDGothicNeo.ttc",
@@ -70,6 +73,20 @@ def draw_text(img: np.ndarray, lines: list[tuple[str, int, tuple]], font_cache: 
 def build_items(args, rng: random.Random) -> list[Item]:
     items: list[Item] = []
     types = args.types.split(",")
+    if "word" in types:
+        word_items = [
+            Item("word", str(w), [(WORDS[w], args.slot_sec)], f"{WORDS[w]} ({w})")
+            for w in sorted(WORDS) for _ in range(args.word_reps)
+        ]
+        rng.shuffle(word_items)
+        items += word_items
+    if "other" in types:
+        other_items = [
+            Item("word", OTHER_LABEL, [(t, args.slot_sec)], f"{t} (그 외)", {"text": t})
+            for t in DISTRACTORS for _ in range(args.other_reps)
+        ]
+        rng.shuffle(other_items)
+        items += other_items
     if "digit" in types:
         digit_items = [
             Item("digit", str(d), [(KOREAN_DIGITS[d], args.slot_sec)], f"{KOREAN_DIGITS[d]} ({d})")
@@ -87,12 +104,12 @@ def build_items(args, rng: random.Random) -> list[Item]:
                   for _ in range(args.fixed_reps)]
     if "challenge" in types:
         for _ in range(args.challenges):
-            ds = pick_digits(args.challenge_len, rng=rng)
+            ws = pick_words(args.challenge_len, rng=rng)
             items.append(Item(
-                "challenge", "".join(map(str, ds)),
-                [(KOREAN_DIGITS[d], args.slot_sec) for d in ds],
-                "랜덤 숫자 (하나씩 나타나요)",
-                {"digits": ds, "text": " ".join(KOREAN_DIGITS[d] for d in ds)},
+                "challenge", "".join(map(str, ws)),
+                [(WORDS[w], args.slot_sec) for w in ws],
+                "랜덤 단어 (하나씩 나타나요)",
+                {"words": ws, "text": " ".join(WORDS[w] for w in ws)},
             ))
     return items
 
@@ -139,6 +156,7 @@ def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args
         "lead_sec": args.lead_sec, "slot_sec": args.slot_sec,
         "prompt_onsets_sec": [round(o, 3) for o in onsets],
         "prompt_durations_sec": [d for _, d in item.prompts],
+        "prompt_texts": [t for t, _ in item.prompts],
         "recorded_at": time.time(), **item.meta,
     }
     path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -149,7 +167,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--speaker", required=True, help="예: S001")
     ap.add_argument("--session", default=f"{date.today():%Y%m%d}_s1")
-    ap.add_argument("--types", default="digit,fixed,challenge")
+    ap.add_argument("--types", default="word,other,fixed,challenge", help="word, other, fixed, challenge, digit")
+    ap.add_argument("--word-reps", type=int, default=5, help="단어별 반복 횟수")
+    ap.add_argument("--other-reps", type=int, default=1, help="'그 외' 단어별 반복 횟수")
     ap.add_argument("--digit-reps", type=int, default=3)
     ap.add_argument("--fixed-text", default="")
     ap.add_argument("--fixed-reps", type=int, default=5)
@@ -157,7 +177,7 @@ def main() -> None:
     ap.add_argument("--imitate", default="", help="모방 녹화: 따라 할 사람 ID (예: S001)")
     ap.add_argument("--challenges", type=int, default=10)
     ap.add_argument("--challenge-len", type=int, default=3)
-    ap.add_argument("--slot-sec", type=float, default=1.0)
+    ap.add_argument("--slot-sec", type=float, default=1.5, help="단어(숫자) 하나당 표시 시간")
     ap.add_argument("--lead-sec", type=float, default=0.5)
     ap.add_argument("--tail-sec", type=float, default=0.5)
     ap.add_argument("--light", default="normal", help="bright / normal / backlight")

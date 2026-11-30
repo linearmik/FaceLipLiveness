@@ -7,10 +7,11 @@ import time
 import uuid
 from pathlib import Path
 
-from src.challenge.vocab import DEFAULT_VOCAB_PATH, confusion_map, load_vocab
+from src.challenge.vocab import (DEFAULT_VOCAB_PATH, DIGIT_CONFUSING_PAIRS, KOREAN_DIGITS, confusion_map,
+                                 load_vocab)
 from src.common.types import Challenge
 
-DEFAULT_SLOT_SEC = 1.0
+DEFAULT_SLOT_SEC = 1.5   # 단어(2~3음절) 하나당 표시 시간, 웹캠 측정으로 조정
 DEFAULT_TTL_SEC = 15.0
 MAX_TRIES = 200
 
@@ -37,24 +38,24 @@ class ChallengeExpiredError(ChallengeError):
         self.challenge = challenge
 
 
-def _pick_digits(n_digits: int, confuse: dict[int, set[int]], rng: random.Random) -> list[int]:
-    # 같은 숫자 연속 금지 + 혼동쌍은 시퀀스 전체에서 함께 등장 금지
+def _pick(n: int, ids: list[int], confuse: dict[int, set[int]], rng: random.Random) -> list[int]:
+    # 같은 단어 연속 금지 + 혼동쌍은 시퀀스 전체에서 함께 등장 금지
     for _ in range(MAX_TRIES):
         seq: list[int] = []
-        for _ in range(n_digits):
+        for _ in range(n):
             candidates = [
-                d for d in range(10)
-                if (not seq or d != seq[-1])
-                and not any(d in confuse.get(s, ()) for s in seq)
+                w for w in ids
+                if (not seq or w != seq[-1])
+                and not any(w in confuse.get(s, ()) for s in seq)
             ]
             if not candidates:
                 break
             seq.append(rng.choice(candidates))
-        if len(seq) == n_digits:
+        if len(seq) == n:
             return seq
     raise RuntimeError(
         "조건(연속 금지, 혼동쌍 분리)을 만족하는 챌린지 시퀀스를 만들지 못했습니다. "
-        "n_digits 또는 configs/challenge_vocab.yaml 의 confusing_pairs 를 확인하세요."
+        "n_words 또는 configs/challenge_vocab.yaml 의 confusing_pairs 를 확인하세요."
     )
 
 
@@ -62,22 +63,22 @@ class ChallengeStore:
     """생성된 챌린지의 1회성 소비를 관리한다 (재전송 공격 방지)."""
 
     def __init__(self, vocab_path: str | Path = DEFAULT_VOCAB_PATH):
-        self._digits, pairs = load_vocab(vocab_path)
+        self._words, pairs = load_vocab(vocab_path)
         self._confuse = confusion_map(pairs)
         self._lock = threading.Lock()
         self._active: dict[str, Challenge] = {}
         self._used: set[str] = set()
 
-    def generate(self, n_digits: int = 3, slot_sec: float = DEFAULT_SLOT_SEC,
+    def generate(self, n_words: int = 3, slot_sec: float = DEFAULT_SLOT_SEC,
                  ttl_sec: float = DEFAULT_TTL_SEC,
                  rng: random.Random | None = None) -> Challenge:
         rng = rng or random.Random()
-        digits = _pick_digits(n_digits, self._confuse, rng)
+        words = _pick(n_words, sorted(self._words), self._confuse, rng)
         now = time.time()
         challenge = Challenge(
             challenge_id=str(uuid.uuid4()),
-            digits=digits,
-            text=" ".join(self._digits[d] for d in digits),
+            words=words,
+            text=" ".join(self._words[w] for w in words),
             slot_sec=slot_sec,
             created_at=now,
             expires_at=now + ttl_sec,
@@ -106,23 +107,31 @@ class ChallengeStore:
             self._active.pop(cid, None)
 
 
-def pick_digits(n_digits: int = 3, rng: random.Random | None = None,
-                vocab_path: str | Path = DEFAULT_VOCAB_PATH) -> list[int]:
-    """연속 금지 + 혼동쌍 분리 조건만 적용해 숫자 시퀀스를 뽑는다.
+def pick_words(n_words: int = 3, rng: random.Random | None = None,
+               vocab_path: str | Path = DEFAULT_VOCAB_PATH) -> list[int]:
+    """연속 금지 + 혼동쌍 분리 조건만 적용해 단어 번호 시퀀스를 뽑는다.
 
-    challenge_id/만료 같은 상태 관리가 필요 없는 곳(녹화 도구 등)에서 재사용한다.
+    challenge_id/만료 같은 상태 관리가 필요 없는 곳(녹화 도구, 웹캠 테스트)에서 재사용한다.
     """
-    _, pairs = load_vocab(vocab_path)
-    return _pick_digits(n_digits, confusion_map(pairs), rng or random.Random())
+    words, pairs = load_vocab(vocab_path)
+    return _pick(n_words, sorted(words), confusion_map(pairs), rng or random.Random())
+
+
+def pick_digits(n_digits: int = 3, rng: random.Random | None = None) -> list[int]:
+    """예전 숫자 챌린지 규칙(0~9, 일/이/칠·육/구 분리)으로 숫자 시퀀스를 뽑는다.
+
+    GRID 숫자 데이터로 하는 숫자 단위 개인화 평가(src/personalization/evaluate_digits.py)용.
+    """
+    return _pick(n_digits, sorted(KOREAN_DIGITS), confusion_map(DIGIT_CONFUSING_PAIRS), rng or random.Random())
 
 
 _default_store = ChallengeStore()
 
 
-def generate(n_digits: int = 3, slot_sec: float = DEFAULT_SLOT_SEC,
+def generate(n_words: int = 3, slot_sec: float = DEFAULT_SLOT_SEC,
              ttl_sec: float = DEFAULT_TTL_SEC,
              rng: random.Random | None = None) -> Challenge:
-    return _default_store.generate(n_digits, slot_sec, ttl_sec, rng)
+    return _default_store.generate(n_words, slot_sec, ttl_sec, rng)
 
 
 def consume(challenge_id: str) -> Challenge:

@@ -1,4 +1,5 @@
-# ④ 립리딩 학습용 Dataset: digit 발화(.npz) -> 29프레임 클립 -> 프런트엔드 입력 텐서
+# ④ 립리딩 학습용 Dataset: word 발화(.npz) -> clip_frames 장 클립 -> 프런트엔드 입력 텐서
+# 라벨: word_<번호>_r<회차> -> 단어 번호, word_other_r<회차> -> "그 외"(마지막 번호), 예전 digit_<0~9> 녹화도 "그 외"로 쓸 수 있다
 # 학습은 시간 흔들기 + 96 -> crop_size 랜덤 크롭 + 좌우 반전 + 시간 마스킹, 평가/인증은 중앙 크롭
 # 음성: 녹화 영상과 같은 이름의 .wav (data/raw/<화자>/<세션>/<이름>.wav) 가 있으면 같은 시각 구간을 함께 자른다
 from __future__ import annotations
@@ -10,6 +11,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from src.challenge.vocab import OTHER_LABEL, load_vocab
 from src.common.config import DATA_DIR
 from src.common.types import Utterance
 from src.data import Record
@@ -20,7 +22,7 @@ RAW_DIR = DATA_DIR / "raw"
 
 
 @dataclass
-class DigitSample:
+class WordSample:
     utt: Utterance
     label: int
     speaker_id: str
@@ -32,18 +34,28 @@ def audio_path_for(r: Record, raw_root: str | Path = RAW_DIR) -> Path:
     return Path(raw_root) / r.speaker_id / r.session / f"{r.path.stem}.wav"
 
 
-def is_digit_record(r: Record) -> bool:
-    return r.utt_type == "digit" and r.label.isdigit() and len(r.label) == 1
+def record_label(r: Record, n_words: int, digits_as_other: bool = False) -> int | None:
+    # 발화 -> 클래스 번호 (0 ~ n_words-1 단어, n_words "그 외"). 학습에 안 쓰는 발화는 None
+    if r.utt_type == "word":
+        if r.label == OTHER_LABEL:
+            return n_words
+        if r.label.isdigit() and int(r.label) < n_words:
+            return int(r.label)
+    if digits_as_other and r.utt_type == "digit" and r.label.isdigit() and len(r.label) == 1:
+        return n_words
+    return None
 
 
 def load_samples(records: list[Record], min_valid: float = 0.8, raw_root: str | Path | None = RAW_DIR,
-                 ) -> tuple[list[DigitSample], int]:
-    # 숫자 단독 발화만 읽고, 얼굴 추적이 부족한 발화는 뺀다. (표본, 제외 수). raw_root=None 이면 음성을 읽지 않음
+                 digits_as_other: bool = False, n_words: int | None = None) -> tuple[list[WordSample], int]:
+    # 단어 단독 발화("그 외" 포함)만 읽고, 얼굴 추적이 부족한 발화는 뺀다. (표본, 제외 수). raw_root=None 이면 음성을 읽지 않음
     from src.preprocess.io import load_utterance
 
+    n_words = len(load_vocab()[0]) if n_words is None else n_words
     out, skipped = [], 0
     for r in records:
-        if not is_digit_record(r):
+        label = record_label(r, n_words, digits_as_other)
+        if label is None:
             continue
         utt = load_utterance(r.path)
         if not utt.is_usable(min_valid):
@@ -52,7 +64,7 @@ def load_samples(records: list[Record], min_valid: float = 0.8, raw_root: str | 
         audio = None
         if raw_root is not None and audio_path_for(r, raw_root).exists():
             audio = resample(load_wav(audio_path_for(r, raw_root)), SAMPLE_RATE)
-        out.append(DigitSample(utt, int(r.label), r.speaker_id, audio))
+        out.append(WordSample(utt, label, r.speaker_id, audio))
     return out, skipped
 
 
@@ -79,8 +91,8 @@ def make_input(clip: np.ndarray, cfg: dict, rng: np.random.Generator | None = No
     return to_olkavs_tensor(np.ascontiguousarray(clip), cfg["input_size"])
 
 
-class DigitClipDataset(Dataset):
-    def __init__(self, samples: list[DigitSample], train: bool, cfg: dict, seed: int = 0):
+class WordClipDataset(Dataset):
+    def __init__(self, samples: list[WordSample], train: bool, cfg: dict, seed: int = 0):
         self.samples, self.train, self.cfg = samples, train, cfg
         self.rng = np.random.default_rng(seed)
 
@@ -88,7 +100,7 @@ class DigitClipDataset(Dataset):
         return len(self.samples)
 
     def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, bool, int]:
-        # (영상 (3, T, S, S), 음성 (1, N), 음성 있음, 숫자). 음성이 없으면 0 텐서와 False
+        # (영상 (3, T, S, S), 음성 (1, N), 음성 있음, 클래스). 음성이 없으면 0 텐서와 False
         s = self.samples[i]
         n = self.cfg["clip_frames"]
         # 인증(predict)과 같게 표시 구간 중앙에서 반응 지연만큼 뒤를 중심으로 자른다

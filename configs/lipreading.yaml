@@ -1,10 +1,10 @@
-# ④ 립리딩(숫자 0~9) 모델 설정 (src/lipreading/)
+# ④ 립리딩(챌린지 단어 8개 + 그 외) 모델 설정 (src/lipreading/). 단어 목록은 configs/challenge_vocab.yaml
 model: olkavs_bigru            # OLKAVS 시각 프런트엔드(3D Conv + ResNet) + BiGRU + 선형 분류기
-num_classes: 10
+num_classes: 9                 # 단어 8 + "그 외" 1 (마지막 번호). challenge_vocab.yaml 의 단어 수 + 1 과 같아야 한다
 crop_size: 88                  # 96 ROI 에서 자르는 크기. 학습: 랜덤 크롭, 평가/인증: 중앙 크롭
 input_size: 96                 # 크롭 후 프런트엔드 입력 크기로 리사이즈 (probe_frontend.py 결과로 96 / 224 중 선택)
-clip_frames: 29                # 25 fps 기준 (LRW와 동일)
-delay_sec: 0.2                 # 숫자 표시 후 이만큼 뒤부터 그 숫자 구간 (웹캠 측정: 입 열림 최대가 표시 후 0.4~0.55초). 학습 클립과 인증 구간 공통
+clip_frames: 35                # 25 fps 기준 1.4초 (2~3음절 단어, 단어 표시 1.5초). 임시값, 웹캠 측정으로 조정
+delay_sec: 0.2                 # 단어 표시 후 이만큼 뒤부터 그 단어 구간 (숫자 때 웹캠 측정: 입 열림 최대가 표시 후 0.4~0.55초). 학습 클립과 인증 구간 공통
 seed: 42
 backend:
   hidden: 256                  # BiGRU 은닉 크기 (양방향이라 출력은 2배)
@@ -23,13 +23,14 @@ train:
   weight_decay: 0.0001
   label_smoothing: 0.1
   min_valid: 0.8               # 얼굴 추적 유효 프레임 비율이 이보다 낮은 발화는 제외
+  digits_as_other: true        # 예전 숫자 녹화(digit_*)도 "그 외" 클래스로 함께 학습
   device: auto                 # auto: GPU 있으면 cuda
 split:
   mode: loso                   # loso: 화자 하나씩 빼서 평가 (화자가 적을 때) | speaker: 아래 비율로 화자 단위 분리
   val_ratio: 0.15
   test_ratio: 0.15
 checkpoint_dir: models/lipreading
-results_dir: results/lipreading
+results_dir: results/lipreading_word   # 예전 숫자 모델 결과(results/lipreading)와 섞이지 않게
 confusion_pair_rate: 0.15      # 혼동행렬에서 (i->j + j->i) / (i,j 샘플 수) 가 이 이상이면 혼동 쌍 후보
 pretrained:                    # OLKAVS 공개 가중치 중 시각 프런트엔드(encoder.front.*)만 사용
   path: models/olkavs/multiview_lip.pt   # git 제외, 라이선스 미명시라 저장소에 올리지 않는다
@@ -41,14 +42,15 @@ audio:                         # 음성 함께 사용 (src/lipreading/audio.py).
   visual_dropout: 0.1          # 학습 중 영상을 지우는 확률 -> 음성에만 기대지 않게
 predict:                       # 인증 시 립리딩 (src/lipreading/predict.py)
   checkpoints:                  # 앞에서부터 있는 파일을 사용, 하나도 없으면 아래 MAR 규칙 판정으로 대신한다
-    - models/lipreading/lipreading_olkavs_av.pt   # 영상+음성 (audio.enabled 로 학습)
-    - models/lipreading/lipreading_olkavs.pt      # 영상만
+    - models/lipreading/lipreading_word_olkavs_av.pt   # 영상+음성 (audio.enabled 로 학습)
+    - models/lipreading/lipreading_word_olkavs.pt      # 영상만
+  # 클래스 수가 num_classes 와 다른 체크포인트(예전 숫자 모델 lipreading_olkavs*.pt)는 쓰지 않는다
   use_model: true             # 반응 지연은 최상위 delay_sec (학습 클립과 공통)
-  tail_sec: 0.5                # 마지막 숫자 구간에 더하는 꼬리
+  tail_sec: 0.5                # 마지막 단어 구간에 더하는 꼬리
 mar:                           # 폴백 규칙 (src/lipreading/mar.py), 임시값: scripts/eval_mar.py 로 조정
   smooth: 3                    # 이동평균 프레임 수
   min_range: 0.10              # 구간 안 MAR 변화폭 최소 (정지 사진/말 안 함 거르기)
   min_prominence: 0.05         # 입 열림 한 번으로 셀 최소 높이
-  max_peaks: 2                 # 단음절 숫자인데 이보다 많이 열리면 다른 말을 한 것으로 본다
-  require_voice: true          # 음성이 주어지면 숫자 구간마다 목소리도 있어야 통과
+  extra_peaks: 1               # 구간 입 열림이 1 ~ (단어 음절 수 + 이 값)회여야 통과. 더 많이 열리면 다른 말을 한 것으로 본다
+  require_voice: true          # 음성이 주어지면 단어 구간마다 목소리도 있어야 통과
   voice_ratio: 4.0             # 구간 최대 에너지 >= 녹음 배경 소음(하위 20%) x 이 값이면 목소리 있음

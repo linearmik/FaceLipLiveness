@@ -1,6 +1,6 @@
 # ④ 립리딩 네트워크: OLKAVS 시각 프런트엔드 (+ OLKAVS 오디오 프런트엔드) + BiGRU + 선형 분류기
 # 입력: 영상 (B, 3, T, S, S) float (inputs.to_olkavs_tensor), 음성 (B, 1, N) 14.4 kHz (audio.to_audio_tensor, 선택)
-# 출력: (B, 10) logits. 설정은 configs/lipreading.yaml (audio.enabled 로 음성 사용 여부)
+# 출력: (B, num_classes) logits (단어 8 + "그 외"). 설정은 configs/lipreading.yaml (audio.enabled 로 음성 사용 여부)
 #
 # 음성이 없을 때(통합 인증이 음성을 넘기지 않음, 음성 없는 기존 녹화)도 동작해야 하므로
 # 음성 특징 자리를 0 으로 채운다. 학습 때 음성을 일부러 지우는 modality dropout 으로 이 상황을 미리 익힌다.
@@ -17,9 +17,9 @@ from src.lipreading.audio import AudioFrontend, load_olkavs_audio_frontend
 from src.lipreading.frontend import VisualFrontend, load_olkavs_frontend
 
 
-class LipDigitNet(nn.Module):
+class LipWordNet(nn.Module):
     def __init__(self, frontend: nn.Module, front_dim: int = 512, hidden: int = 256, layers: int = 2,
-                 dropout: float = 0.3, num_classes: int = 10, audio_frontend: nn.Module | None = None,
+                 dropout: float = 0.3, num_classes: int = 9, audio_frontend: nn.Module | None = None,
                  audio_dim: int = 512, audio_dropout: float = 0.0, visual_dropout: float = 0.0):
         super().__init__()
         self.frontend = frontend
@@ -63,7 +63,7 @@ class LipDigitNet(nn.Module):
         return self.head(h.mean(dim=1))
 
 
-def build_model(cfg: dict, pretrained: bool = True, device: str = "cpu") -> LipDigitNet:
+def build_model(cfg: dict, pretrained: bool = True, device: str = "cpu") -> LipWordNet:
     # pretrained=True 이면 OLKAVS 가중치(시각, 음성)를 불러오고, False 면 무작위 초기화 (체크포인트 복원 시)
     path = ROOT / cfg["pretrained"]["path"]
     ac = cfg.get("audio", {})
@@ -82,13 +82,13 @@ def build_model(cfg: dict, pretrained: bool = True, device: str = "cpu") -> LipD
         frontend = VisualFrontend(out_dim=cfg["pretrained"]["front_dim"])
         audio_fe = AudioFrontend() if use_audio else None
     b = cfg["backend"]
-    model = LipDigitNet(frontend, cfg["pretrained"]["front_dim"], b["hidden"], b["layers"], b["dropout"],
+    model = LipWordNet(frontend, cfg["pretrained"]["front_dim"], b["hidden"], b["layers"], b["dropout"],
                         cfg["num_classes"], audio_fe, audio_dropout=ac.get("modality_dropout", 0.0),
                         visual_dropout=ac.get("visual_dropout", 0.0))
     return model.to(device)
 
 
-def set_frontend_trainable(model: LipDigitNet, trainable: bool) -> None:
+def set_frontend_trainable(model: LipWordNet, trainable: bool) -> None:
     # 시각/음성 프런트엔드 고정 여부. 고정할 때는 BatchNorm 통계도 바뀌지 않게 eval 로 둔다 (train() 호출 뒤에 다시 불러야 함)
     for fe in model.frontends():
         for p in fe.parameters():
@@ -96,13 +96,13 @@ def set_frontend_trainable(model: LipDigitNet, trainable: bool) -> None:
         fe.train(trainable and model.training)
 
 
-def save_checkpoint(path: str | Path, model: LipDigitNet, cfg: dict, meta: dict | None = None) -> None:
+def save_checkpoint(path: str | Path, model: LipWordNet, cfg: dict, meta: dict | None = None) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save({"state_dict": model.state_dict(), "cfg": cfg, "meta": meta or {}}, path)
 
 
-def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[LipDigitNet, dict]:
+def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[LipWordNet, dict]:
     # 우리가 저장한 체크포인트(텐서 + dict/list/str/숫자)만 읽으므로 weights_only=True 로 충분하다
     ckpt = torch.load(path, map_location=device, weights_only=True)
     model = build_model(ckpt["cfg"], pretrained=False, device=device)

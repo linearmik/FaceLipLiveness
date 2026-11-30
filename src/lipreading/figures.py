@@ -1,5 +1,5 @@
-# ④ 보고서용 그림: 숫자 발화의 입술 ROI 29프레임 몽타주, 립리딩 모델 구조도
-# 몽타주는 학습/인증과 똑같이 자른 29프레임(clip_indices + delay_sec)을 보여 주고, 아래에 입 벌림(MAR) 곡선을 붙인다
+# ④ 보고서용 그림: 단어 발화의 입술 ROI 클립 몽타주, 립리딩 모델 구조도
+# 몽타주는 학습/인증과 똑같이 자른 clip_frames 장(clip_indices + delay_sec)을 보여 주고, 아래에 입 벌림(MAR) 곡선을 붙인다
 # 구조도의 출력 크기·파라미터 수는 실제 모델에 입력을 흘려 측정한 값이다
 from __future__ import annotations
 
@@ -13,12 +13,12 @@ from src.lipreading.mar import mar_series
 from src.lipreading.report import GRID, INK, INK2, ROMAN, SERIES_COLOR, SURFACE, _setup
 
 
-def plot_clip_montage(utt: Utterance, digit: int, cfg: dict, path: str | Path, cols: int = 10) -> Path:
+def plot_clip_montage(utt: Utterance, word: int, cfg: dict, path: str | Path, cols: int = 10) -> Path:
     plt = _setup()
     n = cfg["clip_frames"]
     delay = int(round(cfg.get("delay_sec", 0.0) * utt.fps))
     idx = clip_indices(utt, n, delay)
-    onset = (utt.meta.get("prompt_onsets_sec") or [0.0])[0]   # 숫자가 화면에 뜬 시각
+    onset = (utt.meta.get("prompt_onsets_sec") or [0.0])[0]   # 단어가 화면에 뜬 시각
     t = idx / utt.fps - onset
     rows = int(np.ceil(n / cols))
 
@@ -37,15 +37,15 @@ def plot_clip_montage(utt: Utterance, digit: int, cfg: dict, path: str | Path, c
     ax = fig.add_subplot(gs[rows, :])
     mar = mar_series(utt.lip_lm, utt.valid)
     ax.plot(t, mar[idx], color=SERIES_COLOR["olkavs"], lw=2, marker="o", ms=3)
-    if t[0] <= 0 <= t[-1]:   # 클립이 숫자 표시 이전부터 시작할 때만 표시 시각을 긋는다
+    if t[0] <= 0 <= t[-1]:   # 클립이 단어 표시 이전부터 시작할 때만 표시 시각을 긋는다
         ax.axvline(0, color=INK2, lw=1, ls=(0, (4, 3)))
-        ax.text(0, ax.get_ylim()[1], " digit shown", fontsize=8, color=INK2, va="top")
+        ax.text(0, ax.get_ylim()[1], " word shown", fontsize=8, color=INK2, va="top")
     ax.set_xlim(t[0] - 0.02, t[-1] + 0.02)
-    ax.set_xlabel("Time after the digit is shown (s)")
+    ax.set_xlabel("Time after the word is shown (s)")
     ax.set_ylabel("Mouth aspect ratio")
     ax.yaxis.grid(True, color=GRID, lw=0.8)
     ax.tick_params(length=0)
-    fig.suptitle(f"Lip ROI, {n} frames of the Korean digit '{ROMAN[digit]}' ({digit})  ·  25 fps, speaker {utt.speaker_id}",
+    fig.suptitle(f"Lip ROI, {n} frames of the Korean word '{ROMAN[word]}' ({word})  ·  25 fps, speaker {utt.speaker_id}",
                  x=0.125, ha="left", fontsize=12, color=INK)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,8 +113,8 @@ def measure_layers(cfg: dict) -> list[dict]:
          "shape": f"{T} × {h.shape[-1]}", "params": count(m.gru), "kind": "new", "col": col, "row": mid},
         {"name": "Classifier", "sub": "temporal mean → Dropout\n→ Linear", "shape": f"{cfg['num_classes']}",
          "params": count(m.head), "kind": "new", "col": col + 1, "row": mid},
-        {"name": "Digits 0–9", "sub": "softmax probabilities\nchallenge score = geometric\nmean of target probs",
-         "shape": "10 classes", "params": None, "kind": "io", "col": col + 2, "row": mid},
+        {"name": "Words", "sub": f"{cfg['num_classes'] - 1} challenge words + other\nchallenge score = geometric\nmean of target probs",
+         "shape": f"{cfg['num_classes']} classes", "params": None, "kind": "io", "col": col + 2, "row": mid},
     ]
     return boxes
 
@@ -186,7 +186,7 @@ def plot_architecture(cfg: dict, path: str | Path) -> Path:
     handles = [Patch(fc=fill["pre"], ec=edge["pre"], label="Pretrained (visual), fine-tuned at a low learning rate")]
     if av:
         handles.append(Patch(fc=fill["pre_a"], ec=edge["pre_a"], label="Pretrained (audio), fine-tuned at a low learning rate"))
-    handles.append(Patch(fc=fill["new"], ec=edge["new"], label="Trained from scratch on our digit data"))
+    handles.append(Patch(fc=fill["new"], ec=edge["new"], label="Trained from scratch on our word data"))
     ax.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 0.0 if not av else -0.01),
               ncol=len(handles) if not av else 2, frameon=False, fontsize=9)
     ax.set_xlim(-0.1, ncol * (w + gap) - gap + 0.1)

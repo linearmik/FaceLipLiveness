@@ -11,15 +11,16 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from src.challenge.vocab import load_vocab
 from src.common.config import ROOT, load_config, set_seed
 from src.data import build_index, split_by_speaker
-from src.lipreading.dataset import DigitClipDataset, DigitSample, load_samples
+from src.lipreading.dataset import WordClipDataset, WordSample, load_samples
 from src.lipreading.evaluate import accuracy, confusing_pairs, confusion_matrix
-from src.lipreading.model import (LipDigitNet, build_model, resolve_device, save_checkpoint,
+from src.lipreading.model import (LipWordNet, build_model, resolve_device, save_checkpoint,
                                   set_frontend_trainable)
 
 
-def _optimizer(model: LipDigitNet, cfg: dict, with_frontend: bool) -> torch.optim.Optimizer:
+def _optimizer(model: LipWordNet, cfg: dict, with_frontend: bool) -> torch.optim.Optimizer:
     t = cfg["train"]
     groups = [{"params": list(model.gru.parameters()) + list(model.head.parameters()), "lr": t["lr"]}]
     if with_frontend:
@@ -28,7 +29,7 @@ def _optimizer(model: LipDigitNet, cfg: dict, with_frontend: bool) -> torch.opti
     return torch.optim.AdamW(groups, weight_decay=t["weight_decay"])
 
 
-def _forward(model: LipDigitNet, x, a, has_a, device: str) -> torch.Tensor:
+def _forward(model: LipWordNet, x, a, has_a, device: str) -> torch.Tensor:
     # 음성을 쓰는 모델이면 음성과 "음성 있음" 표시를 함께 넘긴다
     if model.uses_audio:
         return model(x.to(device), a.to(device), has_a.to(device))
@@ -36,20 +37,20 @@ def _forward(model: LipDigitNet, x, a, has_a, device: str) -> torch.Tensor:
 
 
 @torch.no_grad()
-def predict_samples(model: LipDigitNet, samples: list[DigitSample], cfg: dict, device: str) -> np.ndarray:
-    # (N, 10) 소프트맥스 확률
+def predict_samples(model: LipWordNet, samples: list[WordSample], cfg: dict, device: str) -> np.ndarray:
+    # (N, num_classes) 소프트맥스 확률
     model.eval()
-    loader = DataLoader(DigitClipDataset(samples, False, cfg), batch_size=cfg["train"]["batch_size"])
+    loader = DataLoader(WordClipDataset(samples, False, cfg), batch_size=cfg["train"]["batch_size"])
     out = [torch.softmax(_forward(model, x, a, has_a, device), dim=1).cpu() for x, a, has_a, _ in loader]
     return torch.cat(out).numpy() if out else np.zeros((0, cfg["num_classes"]))
 
 
-def fit(train: list[DigitSample], val: list[DigitSample], cfg: dict, device: str = "cpu",
-        pretrained: bool = True, log=print) -> tuple[LipDigitNet, list[dict]]:
+def fit(train: list[WordSample], val: list[WordSample], cfg: dict, device: str = "cpu",
+        pretrained: bool = True, log=print) -> tuple[LipWordNet, list[dict]]:
     # val 이 있으면 val 정확도가 가장 높은 epoch 의 가중치를 돌려준다, 없으면 마지막 epoch
     t = cfg["train"]
     model = build_model(cfg, pretrained=pretrained, device=device)
-    loader = DataLoader(DigitClipDataset(train, True, cfg, seed=cfg["seed"]), batch_size=t["batch_size"],
+    loader = DataLoader(WordClipDataset(train, True, cfg, seed=cfg["seed"]), batch_size=t["batch_size"],
                         shuffle=True, drop_last=len(train) > t["batch_size"])
     loss_fn = torch.nn.CrossEntropyLoss(label_smoothing=t.get("label_smoothing", 0.0))
     history, best, best_acc = [], None, -1.0
@@ -82,13 +83,20 @@ def fit(train: list[DigitSample], val: list[DigitSample], cfg: dict, device: str
     return model.eval(), history
 
 
-def _report(samples: list[DigitSample], probs: np.ndarray, cfg: dict) -> dict:
+def _report(samples: list[WordSample], probs: np.ndarray, cfg: dict) -> dict:
     y = np.array([s.label for s in samples])
     pred = probs.argmax(1)
     cm = confusion_matrix(y, pred, cfg["num_classes"])
+    other = cfg["num_classes"] - 1
+    words = y != other
+    # 챌린지에서 함께 내지 않을 쌍 후보는 단어끼리만 (마지막 행/열 "그 외" 제외)
     return {"n": int(len(y)), "acc": accuracy(y, pred),
-            "per_digit": {int(c): float((pred[y == c] == c).mean()) for c in sorted(set(y.tolist()))},
-            "confusion": cm.tolist(), "confusing_pairs": confusing_pairs(cm, cfg["confusion_pair_rate"])}
+            "word_acc": accuracy(y[words], pred[words]),
+            # 다른 말을 했을 때 챌린지 단어로 잘못 받아들인 비율 / 챌린지 단어를 "그 외"로 놓친 비율
+            "other_as_word": float((pred[~words] != other).mean()) if (~words).any() else None,
+            "word_as_other": float((pred[words] == other).mean()) if words.any() else None,
+            "per_class": {int(c): float((pred[y == c] == c).mean()) for c in sorted(set(y.tolist()))},
+            "confusion": cm.tolist(), "confusing_pairs": confusing_pairs(cm[:other, :other], cfg["confusion_pair_rate"])}
 
 
 def train(cfg: dict | None = None, data: str | Path | None = None, pretrained: bool = True,
@@ -98,14 +106,21 @@ def train(cfg: dict | None = None, data: str | Path | None = None, pretrained: b
     cfg = cfg or load_config("lipreading")
     set_seed(cfg["seed"])
     device = resolve_device(cfg["train"].get("device", "auto"))
-    records = build_index(data, utt_type="digit") if data else build_index(utt_type="digit")
+    n_words = len(load_vocab()[0])
+    if cfg["num_classes"] != n_words + 1:
+        raise ValueError(f"configs/lipreading.yaml num_classes({cfg['num_classes']}) 가 "
+                         f"challenge_vocab.yaml 단어 수 + 1({n_words + 1}) 과 다릅니다.")
+    records = build_index(data) if data else build_index()
     use_audio = bool(cfg.get("audio", {}).get("enabled", False))
     raw_root = (raw or ROOT / "data/raw") if use_audio else None
-    samples, skipped = load_samples(records, cfg["train"]["min_valid"], raw_root)
+    samples, skipped = load_samples(records, cfg["train"]["min_valid"], raw_root,
+                                    cfg["train"].get("digits_as_other", False), n_words)
     speakers = sorted({s.speaker_id for s in samples})
     if not samples:
-        raise RuntimeError("학습할 숫자 발화(digit_<0~9>_r<회차>.npz)가 없습니다.")
+        raise RuntimeError("학습할 단어 발화(word_<번호>_r<회차>.npz, word_other_r<회차>.npz)가 없습니다.")
     n_audio = sum(s.audio is not None for s in samples)
+    per_class = np.bincount([s.label for s in samples], minlength=cfg["num_classes"]).tolist()
+    log(f"클래스별 클립 수 (단어 0~{n_words - 1}, 그 외) {per_class}")
     log(f"클립 {len(samples)}개 (제외 {skipped}), 화자 {len(speakers)}명 {speakers}, device={device}, "
         f"음성 {'사용' if use_audio else '미사용'} ({n_audio}/{len(samples)}개에 .wav 있음)")
 
@@ -137,7 +152,7 @@ def train(cfg: dict | None = None, data: str | Path | None = None, pretrained: b
             result["eval"] = _report(parts["test"], predict_samples(final, parts["test"], cfg, device), cfg)
 
     result["history"] = history
-    ckpt = ROOT / cfg["checkpoint_dir"] / f"lipreading_{tag}.pt"
+    ckpt = ROOT / cfg["checkpoint_dir"] / f"lipreading_word_{tag}.pt"
     save_checkpoint(ckpt, final, cfg, {"speakers": speakers, "eval": result.get("eval")})
     result["checkpoint"] = str(ckpt.relative_to(ROOT) if ckpt.is_relative_to(ROOT) else ckpt)
     (out_dir / f"train_{tag}.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

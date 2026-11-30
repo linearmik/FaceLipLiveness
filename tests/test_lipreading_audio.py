@@ -9,9 +9,9 @@ from src.common.types import Challenge, Utterance
 from src.data import Record
 from src.lipreading.audio import (FRAMES_PER_SEC, SAMPLE_RATE, AudioFrontend, AudioTrack, audio_window,
                                   load_olkavs_audio_frontend, load_wav, resample, save_wav, voice_activity)
-from src.lipreading.dataset import DigitClipDataset, DigitSample, audio_path_for, load_samples
+from src.lipreading.dataset import WordClipDataset, WordSample, audio_path_for, load_samples
 from src.lipreading.model import build_model, load_checkpoint, save_checkpoint, set_frontend_trainable
-from src.lipreading.predict import digit_windows, mar_predict, predict
+from src.lipreading.predict import word_windows, mar_predict, predict
 from src.lipreading.train import fit, predict_samples
 
 AV_WEIGHTS = ROOT / "models" / "olkavs" / "audio_visual.pt"
@@ -86,8 +86,8 @@ def test_av_model_with_and_without_audio():
     m = build_model(small_cfg(), pretrained=False).eval()
     x, a = torch.zeros(2, 3, 8, 40, 40), torch.randn(2, 1, round(8 / 25 * SAMPLE_RATE))
     with torch.no_grad():
-        assert m(x, a, torch.tensor([True, False])).shape == (2, 10)
-        assert m(x).shape == (2, 10)          # 음성 없이도 동작 (통합 인증)
+        assert m(x, a, torch.tensor([True, False])).shape == (2, 9)
+        assert m(x).shape == (2, 9)          # 음성 없이도 동작 (통합 인증)
     assert m.uses_audio and m.gru.input_size == 1024
 
 
@@ -122,11 +122,11 @@ def test_av_checkpoint_roundtrip(tmp_path):
 # ---------------------------------------------------------------- 데이터 / 학습
 
 def test_dataset_cuts_audio_at_clip_time():
-    # 영상 0.4~0.8초에 숫자 표시, delay 0.2 -> 클립 중심 0.8초, 8프레임(0.32초) = 0.64~0.96초
+    # 영상 0.4~0.8초에 단어 표시, delay 0.2 -> 클립 중심 0.8초, 8프레임(0.32초) = 0.64~0.96초
     cfg = small_cfg()
     cfg["delay_sec"] = 0.2
-    s = DigitSample(utt(), 3, "S001", resample(tone(1.6, start=0.64, length=0.32), SAMPLE_RATE))
-    x, a, has_a, y = DigitClipDataset([s], False, cfg)[0]
+    s = WordSample(utt(), 3, "S001", resample(tone(1.6, start=0.64, length=0.32), SAMPLE_RATE))
+    x, a, has_a, y = WordClipDataset([s], False, cfg)[0]
     assert has_a and a.shape == (1, round(8 / 25 * SAMPLE_RATE)) and abs(float(a.std()) - 1) < 1e-3
 
 
@@ -134,14 +134,14 @@ def test_load_samples_finds_wav_next_to_raw_video(tmp_path):
     from src.preprocess.io import save_utterance
 
     proc, raw = tmp_path / "processed", tmp_path / "raw"
-    for name, with_wav in (("digit_3_r1", True), ("digit_4_r1", False)):
+    for name, with_wav in (("word_3_r1", True), ("word_4_r1", False)):
         path = proc / "S001" / "s1" / f"{name}.npz"
         save_utterance(path, utt(label=name.split("_")[1]))
         if with_wav:
             (raw / "S001" / "s1").mkdir(parents=True, exist_ok=True)
             save_wav(raw / "S001" / "s1" / f"{name}.wav", tone(1.6))
-    recs = [Record(p, "S001", "s1", "digit", p.stem.split("_")[1], 1) for p in sorted(proc.rglob("*.npz"))]
-    assert audio_path_for(recs[0], raw) == raw / "S001" / "s1" / "digit_3_r1.wav"
+    recs = [Record(p, "S001", "s1", "word", p.stem.split("_")[1], 1) for p in sorted(proc.rglob("*.npz"))]
+    assert audio_path_for(recs[0], raw) == raw / "S001" / "s1" / "word_3_r1.wav"
     samples, _ = load_samples(recs, 0.8, raw)
     assert [s.audio is not None for s in samples] == [True, False]
     assert samples[0].audio.sr == SAMPLE_RATE
@@ -149,11 +149,11 @@ def test_load_samples_finds_wav_next_to_raw_video(tmp_path):
 
 def test_fit_with_mixed_audio():
     cfg = small_cfg()
-    train = [DigitSample(utt(label=str(d), spk=s), d, s, resample(tone(1.6), SAMPLE_RATE) if d % 2 else None)
+    train = [WordSample(utt(label=str(d), spk=s), d, s, resample(tone(1.6), SAMPLE_RATE) if d % 2 else None)
              for d in range(3) for s in ("S001", "S002")]
     model, hist = fit(train, [], cfg, pretrained=False, log=lambda *_: None)
     assert len(hist) == 2 and model.uses_audio
-    assert predict_samples(model, train, cfg, "cpu").shape == (6, 10)
+    assert predict_samples(model, train, cfg, "cpu").shape == (6, 9)
 
 
 # ---------------------------------------------------------------- 추론
@@ -167,12 +167,12 @@ def test_predict_passes_audio_clips_to_classifier():
 
     def fake(clips, audio_clips=None):
         seen["n_audio"] = None if audio_clips is None else [len(w) for w in audio_clips]
-        return np.eye(10)[[3, 7, 1]]
+        return np.eye(9)[[3, 7, 1]]
 
     u = Utterance(np.zeros((150, 96, 96), np.uint8), np.zeros((150, 40, 2), np.float32), np.ones(150, bool),
                   "challenge", "371", "S001")
     predict(u, challenge(), 1.0, classifier=fake, audio=tone(6.0))
-    assert seen["n_audio"] == [round(29 / 25 * SAMPLE_RATE)] * 3
+    assert seen["n_audio"] == [round(35 / 25 * SAMPLE_RATE)] * 3
     predict(u, challenge(), 1.0, classifier=fake)
     assert seen["n_audio"] is None
 
@@ -181,13 +181,13 @@ def test_mar_fallback_requires_voice_when_audio_given():
     from tests.test_lipreading_predict import make_utt, speaking_mar
 
     ch, t0 = challenge(), 1.0
-    w = digit_windows(ch, t0, 0.2, 0.5)
+    w = word_windows(ch, t0, 0.2, 0.5)
     u = make_utt(speaking_mar(3, t0, 1.0, 0.2, 6.0))       # 입은 세 번 열림
-    assert mar_predict(u, ch.digits, w, 0.5).passed            # 음성 없으면 입모양만으로 통과
+    assert mar_predict(u, ch.words, w, 0.5).passed            # 음성 없으면 입모양만으로 통과
     silent = tone(6.0, amp=0.0)
-    assert not mar_predict(u, ch.digits, w, 0.5, audio=silent).passed   # 입만 움직이고 소리 없음 -> 탈락
+    assert not mar_predict(u, ch.words, w, 0.5, audio=silent).passed   # 입만 움직이고 소리 없음 -> 탈락
     voiced = AudioTrack(sum(tone(6.0, start=t0 + i + 0.3, length=0.5).samples for i in range(3)), 16000)
-    assert mar_predict(u, ch.digits, w, 0.5, audio=voiced).passed
+    assert mar_predict(u, ch.words, w, 0.5, audio=voiced).passed
 
 
 def test_audio_buffer_places_blocks_by_time():

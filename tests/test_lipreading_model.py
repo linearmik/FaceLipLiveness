@@ -5,7 +5,7 @@ import torch
 
 from src.common.config import load_config
 from src.common.types import Utterance
-from src.lipreading.dataset import DigitClipDataset, DigitSample, make_input
+from src.lipreading.dataset import WordClipDataset, WordSample, make_input
 from src.lipreading.evaluate import confusing_pairs
 from src.lipreading.inputs import crop_clip
 from src.lipreading.model import build_model, load_checkpoint, save_checkpoint, set_frontend_trainable
@@ -21,19 +21,19 @@ def small_cfg():
     return cfg
 
 
-def sample(label: int, spk: str = "S001", n: int = 30) -> DigitSample:
+def sample(label: int, spk: str = "S001", n: int = 30) -> WordSample:
     rng = np.random.default_rng(label)
     roi = rng.integers(0, 255, (n, 48, 48), dtype=np.uint8)
     utt = Utterance(roi=roi, lip_lm=np.zeros((n, 40, 2), np.float32), valid=np.ones(n, bool),
                     utt_type="digit", label=str(label), speaker_id=spk)
-    return DigitSample(utt, label, spk)
+    return WordSample(utt, label, spk)
 
 
 def test_build_model_logits_shape():
     cfg = small_cfg()
     m = build_model(cfg, pretrained=False).eval()
     with torch.no_grad():
-        assert m(torch.zeros(2, 3, 8, 40, 40)).shape == (2, 10)
+        assert m(torch.zeros(2, 3, 8, 40, 40)).shape == (2, 9)
 
 
 def test_frozen_frontend_has_no_grad_and_bn_in_eval():
@@ -54,8 +54,8 @@ def test_crop_center_and_random():
 
 def test_dataset_train_and_eval_shapes():
     cfg = small_cfg()
-    ds_tr = DigitClipDataset([sample(3)], True, cfg)
-    ds_ev = DigitClipDataset([sample(3)], False, cfg)
+    ds_tr = WordClipDataset([sample(3)], True, cfg)
+    ds_ev = WordClipDataset([sample(3)], False, cfg)
     for ds in (ds_tr, ds_ev):
         x, a, has_a, y = ds[0]
         assert x.shape == (3, 8, 40, 40) and y == 3
@@ -75,7 +75,7 @@ def test_fit_runs_and_returns_probs():
     model, hist = fit(train, [sample(1, "S003")], cfg, pretrained=False, log=lambda *_: None)
     assert len(hist) == 2 and hist[0]["frontend"] == "frozen" and hist[1]["frontend"] == "train"
     probs = predict_samples(model, train, cfg, "cpu")
-    assert probs.shape == (6, 10) and np.allclose(probs.sum(1), 1, atol=1e-5)
+    assert probs.shape == (6, 9) and np.allclose(probs.sum(1), 1, atol=1e-5)
 
 
 def test_checkpoint_roundtrip(tmp_path):
@@ -96,3 +96,16 @@ def test_confusing_pairs_ranks_by_rate():
     cm[6, 9] = 5                  # 5/(15+10) = 0.2
     cm[0, 5] = 1                  # 낮음
     assert confusing_pairs(cm, 0.15) == [[1, 2], [6, 9]]
+
+
+def test_record_label_maps_words_other_and_digits(tmp_path):
+    from src.data import Record
+    from src.lipreading.dataset import record_label
+
+    rec = lambda t, label: Record(tmp_path / "x.npz", "S001", "s1", t, label, 1)
+    assert record_label(rec("word", "5"), 8) == 5
+    assert record_label(rec("word", "other"), 8) == 8
+    assert record_label(rec("word", "9"), 8) is None                  # 없는 단어 번호
+    assert record_label(rec("digit", "3"), 8) is None                 # 기본: 예전 숫자 녹화는 안 씀
+    assert record_label(rec("digit", "3"), 8, digits_as_other=True) == 8
+    assert record_label(rec("challenge", "372"), 8, digits_as_other=True) is None
