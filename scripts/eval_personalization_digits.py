@@ -22,8 +22,12 @@ from src.personalization.evaluate_digits import challenge_rows, pick, score_digi
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(ROOT / "data/grid/processed"))
-    ap.add_argument("--method", default="dtw", choices=["dtw", "siamese"])
+    ap.add_argument("--method", default="dtw", choices=["dtw", "siamese", "ensemble"])
     ap.add_argument("--model", default=str(ROOT / "models/siamese_lip.pt"))
+    ap.add_argument("--template", default="mean", choices=["mean", "nearest"], help="샴 등록 템플릿")
+    ap.add_argument("--calib", default=str(ROOT / "results/personalization_cv/ensemble_calib.json"),
+                    help="앙상블 보정값 (cv_personalization.py 가 저장)")
+    ap.add_argument("--dtw-feat", default="pos", choices=["pos", "posvel"], help="posvel 은 --model 의 mu, sd 사용")
     ap.add_argument("--speakers", default="all", choices=["all", "test"],
                     help="test: 샴 학습에 쓰지 않은 평가 화자만 (DTW 와 공정 비교용)")
     ap.add_argument("--n-enroll", type=int, default=3)
@@ -47,16 +51,28 @@ def main() -> None:
         if not split or not split["test"]:
             sys.exit(f"{split_path} 에 평가 화자가 없습니다. --test-ratio 0.3 으로 학습한 모델이 필요합니다.")
         data = {s: v for s, v in data.items() if s in set(split["test"])}
-    elif args.method == "siamese" and split and set(data) & set(split["train"]):
+    elif args.method != "dtw" and split and set(data) & set(split["train"]):
         print("[주의] 학습에 쓴 화자가 평가에 섞여 있어 성능이 부풀려집니다. --speakers test 를 권장합니다.")
     if len(data) < 2:
         sys.exit(f"화자가 2명 이상 필요합니다: {args.data}")
 
-    if args.method == "siamese":
-        from src.personalization.siamese import SiamesePersonalizer
-        model = SiamesePersonalizer(args.model)
+    mu = sd = None
+    if args.dtw_feat == "posvel":
+        from src.personalization.siamese import load_checkpoint
+        _, ck = load_checkpoint(args.model)
+        mu, sd = ck["mu"], ck["sd"]
+    if args.method == "dtw":
+        model = DTWPersonalizer(band=args.band, feat=args.dtw_feat, mu=mu, sd=sd)
     else:
-        model = DTWPersonalizer(band=args.band)
+        from src.personalization.siamese import SiamesePersonalizer
+        model = SiamesePersonalizer(args.model, template=args.template)
+        if args.method == "ensemble":
+            from src.personalization.ensemble import EnsemblePersonalizer, load_calib
+            if not Path(args.calib).exists():
+                sys.exit(f"{args.calib} 가 없습니다. 먼저 scripts/cv_personalization.py 를 실행하세요.")
+            calib, w = load_calib(args.calib)
+            model = EnsemblePersonalizer(DTWPersonalizer(band=args.band, feat=args.dtw_feat, mu=mu, sd=sd),
+                                         model, calib, w)
     tests, owners, digit_rows, scores = score_digits(model, data, args.n_enroll, args.impostor_per_speaker, rng)
     if not tests:
         sys.exit(f"숫자별 발화가 {args.n_enroll + 1}개 이상인 화자가 없습니다. --per-digit 을 늘리거나 --n-enroll 을 줄이세요.")
@@ -79,7 +95,9 @@ def main() -> None:
         print(f"{n:>4} {r['eer']:7.1%} {ci:>17} {r['owner_mean']:9.1%} {r['owner_max']:7.1%} {r['thr']:8.3f}")
     print("계획서 목표: 개인화 EER ≤ 10%")
 
-    out = Path(args.out or ROOT / f"results/personalization_digits/{args.method}_{args.speakers}")
+    tag = args.method + ("_nearest" if args.method != "dtw" and args.template == "nearest" else "")
+    tag += "_posvel" if args.dtw_feat == "posvel" and args.method != "siamese" else ""
+    out = Path(args.out or ROOT / f"results/personalization_digits/{tag}_{args.speakers}")
     out.mkdir(parents=True, exist_ok=True)
     all_rows = [r for rows in by_len.values() for r in rows]
     for name, rows in (("digit_scores.csv", digit_rows), ("challenge_scores.csv", all_rows)):

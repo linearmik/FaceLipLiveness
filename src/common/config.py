@@ -30,6 +30,7 @@ class Thresholds:
     face_min_thr: float = 0.30
     challenge_thr: float = 0.50
     personal_thr: float = 0.50
+    sync_thr: float = 0.30
     fusion_weights: dict = field(default_factory=lambda: {"face": 0.5, "challenge": 0.3, "personal": 0.2})
     valid_ratio_min: float = 0.8
 

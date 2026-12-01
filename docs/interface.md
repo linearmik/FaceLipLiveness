@@ -252,7 +252,7 @@ model.save(path); DTWPersonalizer.load(path)
 | `distance` | v1: 등록 템플릿들과의 DTW 거리 중 최솟값 / v2: 샴 임베딩 거리 |
 | `score` | 0~1, 높을수록 본인 (아래 정의) |
 | `passed` | `score >= threshold` |
-| `method` | `"dtw"` / `"siamese"` |
+| `method` | `"dtw"` / `"siamese"` / `"ensemble"` |
 
 - 입력 특징 v1: `lip_lm` (T, 40, 2) → (T, 80). `prompt_onsets_sec`가 있으면(녹화 도구 영상) 숫자가 뜨기 전 준비 구간을 자르고, 입 안쪽 벌림(13, 14번 점)이 움직이는 구간만 앞뒤 3프레임 여유를 두고 남긴다(GRID 단어 구간과 길이를 맞추기 위해). `valid=False` 프레임은 뺀다.
 - DTW: 프레임 간 유클리드 거리, Sakoe-Chiba 밴드 30%, 누적 거리를 (n + m)으로 나눠 길이 정규화.
@@ -281,7 +281,48 @@ model.save(path); DTWPersonalizer.load(path)
 - 방법 간 차이: `python scripts/compare_methods.py` → 저장된 교차 검증 점수로 EER 차이(DTW - 샴)와 화자 단위 짝지은 부트스트랩 95% 구간. 구간이 0보다 크면 개선이 우연이 아님.
 - 다른 데이터(한국어 녹화)에 쓸 최종 모델: `train_siamese.py --test-ratio 0 --out models/siamese_lip_all.pt` (GRID 33명 전원 학습). 평가 시 화자 이름이 학습 화자와 겹칠 때만 경고.
 
+### 7.3 다른 날 변화 보완 (v0.9)
+
+다른 날 녹화(S001 11-13 → 11-23)에서 샴이 크게 흔들려서 세 가지를 추가했다. 모두 옵션이라 기존 결과는 그대로 재현된다.
+
+- 가장 가까운 템플릿: `SiamesePersonalizer(model_path, template="nearest")`. 등록 임베딩 평균 대신 등록 발화 각각과 비교해 가장 높은 코사인을 쓴다(DTW와 같은 방식). 스크립트 옵션 `--template nearest`. 템플릿 파일은 사용자당 여러 줄로 저장되고, 예전(평균) 파일도 그대로 읽힌다.
+- 모양 증강: `train_siamese.py --geo-aug`, `cv_personalization.py --geo-aug`. 학습 때 입 움직임 크기(세로 0.75~1.25배, 가로 0.85~1.15배), 기본 입 모양 크기(0.95~1.05배), 기울기(±4.6도)를 무작위로 바꾼다. 23일 영상의 입 폭 +4%, 입 벌림 -14% 같은 날마다의 변화를 흉내 낸다. 체크포인트 `meta`에 `geo_aug` 기록.
+- 앙상블 (`src/personalization/ensemble.py`, `method="ensemble"`): DTW와 샴 점수를 각각 "타인 평균 = 0, 본인 평균 = 1"로 맞춘 뒤 가중 평균(기본 DTW 0.5), 시그모이드로 0~1에 놓는다(타인 평균 0.05, 본인 평균 0.95). `src/fusion/`의 얼굴, 챌린지, 개인화 융합과는 별개로, 개인화 점수 하나를 만드는 단계다.
+  - 보정값: `cv_personalization.py`가 fold마다 다른 fold 점수로만 보정해 앙상블을 평가하고(평가 화자 정보가 새지 않게), 전체 점수로 만든 보정값을 `results/personalization_cv/ensemble_calib.json`에 저장한다. 한국어 평가는 이 파일을 쓴다(`--calib`).
+- 기본 개인화 모델: `from src.personalization import load_default_personalizer` → `configs/personalization.yaml`의 `model`(현재 `ensemble`, 증강 샴 `models/siamese_lip_all_geo.pt` + 가장 가까운 템플릿 + 보정값 `models/ensemble_calib.json`)로 만들고, 임계값은 `thresholds.yaml`의 `personal_thr`. 등록 템플릿 저장은 `.save("data/enrolled/lip.npz")` → `lip_dtw.npz`, `lip_siamese.npz` 두 파일, 불러오기는 `.load_templates(같은 경로)`.
+- DTW 특징 옵션: `dtw.feat: posvel` (configs/personalization.yaml) 또는 스크립트 `--dtw-feat posvel` → 좌표에 변화량을 붙이고 샴 체크포인트의 `mu`, `sd`로 표준화(교차 검증에서는 fold 학습 화자 기준). 기본값 `pos`는 기존과 같다.
+- 템플릿 갱신: `add_templates(user_id, utts, max_templates=10)` (DTW, 샴 `nearest`, 앙상블). 처음 등록분은 항상 남기고 추가분은 오래된 것부터 교체, DTW `ref`는 다시 계산. 저장 파일에 처음 등록 개수(`n_base`)가 들어간다.
+- 다른 날 평가: `python scripts/eval_cross_session.py --speaker S001 --sessions 20261113_s1,20261123_s1` → 등록 조건 ①첫날만 ②다른 날만 ③섞어서 3개 ④섞어서 6개 × 테스트 날짜별 3자리 EER, 본인 평균, 본인 거부율(타인 통과 5% 기준). 방법은 dtw, siamese, siamese_nearest, ensemble.
+
 ---
+
+## 7.4 통합 인증 (`src/auth/`) 확정 (임시 판정 포함)
+
+```python
+from src.auth import Authenticator
+auth = Authenticator()                                   # 개인화 = load_default_personalizer(), 템플릿 data/enrolled/lip.npz
+auth.enroll(user_id, {숫자: [Utterance, ...]}, 정렬된 얼굴 목록)
+decision, updated = auth.authenticate(user_id, utt, frames, challenge, onsets, durations, challenge_error)
+```
+
+- 흐름: 얼굴(`face_samples`: 품질 상위 5장 + 1초에 1장 → `src.face.verify`) → 챌린지 오류 코드 → `split_challenge`로 숫자 구간 [표시 시각 i, 다음 표시 시각) + 반응 지연(마지막은 표시 시간 + 꼬리 0.5초)을 잘라 숫자별 개인화 점수 평균 → 립리딩(`NotImplementedError`면 건너뛰고 `scores["skipped"]`에 기록) → 판정 → 템플릿 갱신 → 감사로그(`data/enrolled/audit.sqlite`).
+- 판정 `src/auth/decide.py`는 8장 규칙을 그대로 구현한 **임시 버전**이다. 모든 조건이 게이트이고, `fused_score`는 있는 점수만으로 가중치를 다시 나눈 참고값. 황유림이 `src/fusion/`을 만들면 `pipeline.py`에서 `decide`만 바꾸면 된다.
+- 템플릿 갱신 조건: 통과 + 얼굴 유사도 ≥ `face_thr + face_margin` + 개인화 점수 ≥ `personal_thr + personal_margin` (configs/personalization.yaml `update`). 남의 영상이 템플릿에 섞이지 않게 기준을 판정보다 높게 둔다.
+- 스크립트:
+  - 등록 `python scripts/enroll_user.py --user S001 --sessions 20261113_s1,20261123_s1`
+  - 인증 `python scripts/authenticate.py --user S001 --webcam` 또는 `--video data/raw/S001/<세션>/challenge_372_r1.mp4 --no-update`. 웹캠 인증 영상은 임시 폴더에만 두고 지운다.
+  - 챌린지 영상 평가 `python scripts/eval_challenge_clips.py` → 숫자 1개 영상으로 등록, 이어 말한 챌린지 영상으로 채점, 반응 지연별 EER.
+
+## 7.5 개인화 v3: 목소리 + 입-소리 동기 (`src/voice/`) 확정 (평가 전)
+
+입술 개인화는 같은 날 평균 EER 3.9%였지만 처음 보는 날 약 20%로 떨어져(7.3, 팀 3명 평가), 개인화를 **목소리**로 바꾸고 입술은 **입-소리 동기 검사**(라이브니스)에 쓴다. 입술 방법은 `configs/personalization.yaml`의 `model`을 `dtw`/`ensemble`로 바꾸면 그대로 쓸 수 있다.
+
+- 녹음: `record_session.py`와 `authenticate.py --webcam`이 영상과 함께 16kHz 모노 `.wav`를 저장(`--no-audio`로 끔). `.json`에 `audio_sr`, `audio_offset_sec`(소리 시작 시각 - 영상 첫 프레임 시각). 전처리 시 `.wav`를 `data/processed`에 같이 복사.
+- 목소리 개인화 `VoicePersonalizer`: SpeechBrain ECAPA-TDNN(VoxCeleb, 192차원, 처음 쓸 때 `models/ecapa`에 내려받음) 임베딩. 사용자 키는 `"S001"`(숫자 구분 없음, 말한 내용과 상관없이 비교). 등록 = 숫자 영상 소리들, 인증 = 챌린지 소리(첫 숫자 0.2초 전부터 끝까지). score = (cos + 1) / 2, `method="voice"`. 템플릿 평균 또는 가장 가까운 것, 템플릿 갱신 지원(사람당 최대 40개).
+- 입-소리 동기 `sync_score`: 프레임마다 입 벌림(13, 14번 점)과 소리 크기(로그 RMS)의 상관계수, ±5프레임 어긋남 안에서 최대값. `sync_thr` 미만이면 `AV_SYNC_FAIL`(녹음 재생, 다른 사람 목소리 더빙 등).
+- 통합: `Authenticator`가 `model: voice`면 목소리 점수와 동기 점수를 쓰고, `Decision.scores`에 `personal_method`, `sync`가 들어간다. 소리가 없으면 `PERSONAL_MISMATCH`, `AV_SYNC_FAIL`로 거부.
+- 평가: `python scripts/eval_voice.py` → 목소리 같은 날, 처음 보는 날 사람별 EER(숫자 소리 등록 → 챌린지 소리 인증)과 동기 EER(자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리). 나온 임계값을 `thresholds.yaml`의 `personal_thr`, `sync_thr`에 넣는다.
+- 한계: 녹음 재생과 AI 목소리 복제는 목소리 점수만으로 못 막는다. 랜덤 숫자(립리딩)와 입-소리 동기로 막는 구조이고, 위조 음성 전용 탐지는 범위 밖.
 
 ## 8. ⑥ 점수 융합 (`src/fusion/`) 제안
 
@@ -370,4 +411,7 @@ valid_ratio_min: 0.8
 | v0.6 | 2026-11-11 | 숫자 단위 개인화 평가, GRID 준비 스크립트 (7.1) | 김선형 |
 | v0.7 | 2026-11-12 | 개인화 score 정의 변경(1에서 자르지 않음), 챌린지 길이별 평가 | 김선형 |
 | v0.8 | 2026-11-13 | 입술 개인화 v2 샴 네트워크 (7.2) | 김선형 |
-| v0.9 | 2026-11-30 | 챌린지 숫자 → 단어 8개 + 립리딩 "그 외" 클래스. `Challenge.digits`→`words`, `LipReadResult.pred_digits`/`per_digit_match`→`pred_words`/`per_word_match`, `utt_type="word"`, 녹화 `prompt_texts`, `slot_sec` 1.5 (2, 5, 6, 9, 10장) | 이현진 |
+| v0.9 | 2026-11-23 | 가장 가까운 템플릿, 모양 증강, DTW+샴 앙상블, 다른 날 평가 (7.3) | 김선형 |
+| v1.0 | 2026-11-23 | 통합 인증 src/auth (7.4), 템플릿 갱신, DTW posvel 특징 | 김선형 |
+| v1.1 | 2026-11-30 | 챌린지 숫자 → 단어 8개 + 립리딩 "그 외" 클래스. `Challenge.digits`→`words`, `LipReadResult.pred_digits`/`per_digit_match`→`pred_words`/`per_word_match`, `utt_type="word"`, 녹화 `prompt_texts`, `slot_sec` 1.5 (2, 5, 6, 9, 10장) | 이현진 |
+| v1.2 | 2026-11-30 | 개인화를 목소리로 변경, 입-소리 동기 검사 (7.5), 통합 인증을 단어 챌린지에 맞춤 | 김선형 |

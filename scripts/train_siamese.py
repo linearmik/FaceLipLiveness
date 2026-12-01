@@ -29,6 +29,7 @@ def main() -> None:
     ap.add_argument("--margin", type=float, default=0.3)
     ap.add_argument("--hidden", type=int, default=128)
     ap.add_argument("--emb", type=int, default=64)
+    ap.add_argument("--geo-aug", action="store_true", help="입 벌림, 입 폭, 기울기 증강 (다른 날 변화 대비)")
     ap.add_argument("--min-valid", type=float, default=0.8)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
@@ -44,11 +45,11 @@ def main() -> None:
         model, mu, sd, cfg = train_encoder(
             data, split["train"], steps=args.steps, speakers_per_batch=args.speakers_per_batch,
             utts_per_speaker=args.utts_per_speaker, lr=args.lr, margin=args.margin, hidden=args.hidden,
-            emb=args.emb, device=args.device, seed=args.seed, log=lambda m: print(m, flush=True))
+            emb=args.emb, device=args.device, seed=args.seed, log=lambda m: print(m, flush=True), geo_aug=args.geo_aug)
     except ValueError as e:
         sys.exit(str(e))
 
-    save_checkpoint(args.out, model, mu, sd, cfg, split)
+    save_checkpoint(args.out, model, mu, sd, cfg, split, {"geo_aug": args.geo_aug})
     Path(args.out).with_suffix(".split.json").write_text(json.dumps(split, indent=2))
     print(f"\n저장: {args.out}")
     print("평가: python scripts/eval_personalization_digits.py --method siamese "

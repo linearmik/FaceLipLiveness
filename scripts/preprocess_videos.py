@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -62,6 +63,8 @@ def main() -> None:
             utt = process_video(vid, utt_type, label, speaker_id=rel.parts[0],
                                 meta=meta, model_path=args.model)
             save_utterance(dst, utt)
+            if vid.with_suffix(".wav").exists():  # 목소리 개인화, 입-소리 동기 검사용
+                shutil.copy2(vid.with_suffix(".wav"), dst.with_suffix(".wav"))
         except Exception as e:
             n_fail += 1
             print(f"[fail] {rel}: {e}")

@@ -122,13 +122,16 @@ def next_path(session_dir: Path, item: Item) -> Path:
     return session_dir / f"{stem}_r{r}.mp4"
 
 
-def record_clip(cap, item: Item, lead: float, tail: float, show) -> tuple[list, list, list]:
+def record_clip(cap, item: Item, lead: float, tail: float, show, mic=None):
+    # mic 을 주면 소리도 같이 녹음: (frames, ts, onsets, audio, audio_offset_sec)
     schedule, t = [], lead
     for text, dur in item.prompts:
         schedule.append((t, t + dur, text))
         t += dur
     total = t + tail
     frames, ts = [], []
+    if mic is not None:
+        mic.start()
     t0 = time.perf_counter()
     while True:
         ok, f = cap.read()
@@ -140,10 +143,16 @@ def record_clip(cap, item: Item, lead: float, tail: float, show) -> tuple[list, 
         text = next((s for a, b, s in schedule if a <= now < b), "")
         show(f, text, recording=True)
     onsets = [a - ts[0] for a, _, _ in schedule] if ts else []
-    return frames, ts, onsets
+    audio, offset = None, None
+    if mic is not None:
+        audio = mic.stop()
+        if mic.start_time is not None and ts:
+            offset = mic.start_time - (t0 + ts[0])  # 소리 시작 시각 - 영상 첫 프레임 시각
+    return frames, ts, onsets, audio, offset
 
 
-def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args) -> float:
+def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args,
+              audio=None, audio_offset=None) -> float:
     # 웹캠 실제 fps 는 표기와 다를 수 있어 타임스탬프로 계산
     fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 else 30.0
     h, w = frames[0].shape[:2]
@@ -159,6 +168,10 @@ def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args
         "prompt_texts": [t for t, _ in item.prompts],
         "recorded_at": time.time(), **item.meta,
     }
+    if audio is not None and len(audio):
+        from src.voice import SR, write_wav
+        write_wav(path.with_suffix(".wav"), audio, SR)
+        sidecar.update(audio_sr=SR, audio_offset_sec=round(float(audio_offset or 0.0), 4))
     path.with_suffix(".json").write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
     return fps
 
@@ -179,10 +192,12 @@ def main() -> None:
     ap.add_argument("--challenge-len", type=int, default=3)
     ap.add_argument("--slot-sec", type=float, default=1.5, help="단어(숫자) 하나당 표시 시간")
     ap.add_argument("--lead-sec", type=float, default=0.5)
-    ap.add_argument("--tail-sec", type=float, default=0.5)
+    ap.add_argument("--tail-sec", type=float, default=1.0, help="마지막 문구 뒤 녹화 시간 (반응이 늦어 0.5초면 마지막 숫자가 잘림)")
     ap.add_argument("--light", default="normal", help="bright / normal / backlight")
     ap.add_argument("--glasses", action="store_true")
     ap.add_argument("--cam", type=int, default=0)
+    ap.add_argument("--no-audio", action="store_true", help="마이크 녹음 끄기 (기본: 영상과 함께 16kHz wav 저장)")
+    ap.add_argument("--mic", default=None, help="마이크 장치 번호나 이름 (python -m sounddevice 로 목록 확인)")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--out", default=str(ROOT / "data/raw"))
     args = ap.parse_args()
@@ -206,6 +221,10 @@ def main() -> None:
     cap = cv2.VideoCapture(args.cam)
     if not cap.isOpened():
         sys.exit("웹캠을 열 수 없습니다. 카메라 권한을 확인하세요.")
+    mic = None
+    if not args.no_audio:
+        from src.voice import MicRecorder
+        mic = MicRecorder(device=int(args.mic) if args.mic and args.mic.isdigit() else args.mic)
     fonts: dict = {}
 
     def show(frame, text, recording=False, sub=None):
@@ -236,18 +255,22 @@ def main() -> None:
         if key == ord("r") and last_path is not None:
             last_path.unlink(missing_ok=True)
             last_path.with_suffix(".json").unlink(missing_ok=True)
+            last_path.with_suffix(".wav").unlink(missing_ok=True)
             print(f"[redo] {last_path.name}")
             i, last_path = i - 1, None
             continue
         if key != ord(" "):
             continue
-        frames, ts, onsets = record_clip(cap, item, args.lead_sec, args.tail_sec, show)
+        frames, ts, onsets, audio, offset = record_clip(cap, item, args.lead_sec, args.tail_sec, show, mic)
         if len(frames) < 5:
             print("[warn] 프레임이 너무 적어 저장하지 않았습니다.")
             continue
         path = next_path(session_dir, item)
-        fps = save_clip(path, frames, ts, item, onsets, args)
-        print(f"[saved] {path.relative_to(Path(args.out))}  {len(frames)} frames, {fps:.1f} fps")
+        fps = save_clip(path, frames, ts, item, onsets, args, audio, offset)
+        snd = f", 소리 {len(audio) / 16000:.1f}s (어긋남 {offset:+.3f}s)" if audio is not None and len(audio) else ""
+        print(f"[saved] {path.relative_to(Path(args.out))}  {len(frames)} frames, {fps:.1f} fps{snd}")
+        if mic is not None and (audio is None or not len(audio)):
+            print("[warn] 소리가 녹음되지 않았습니다. 마이크 권한(시스템 설정 > 개인정보 보호 > 마이크)을 확인하세요.")
         last_path = path
         i += 1
 

@@ -93,6 +93,15 @@ def process_video(path: str | Path, utt_type: str, label: str, speaker_id: str,
                   model_path: str | Path = DEFAULT_MODEL_PATH,
                   landmarker: FaceLandmarker | None = None) -> Utterance:
     # 영상을 많이 처리할 때는 landmarker 를 한 번 만들어 넘기면 빠르고 안정적
+    return process_video_full(path, utt_type, label, speaker_id, meta, model_path, landmarker)[0]
+
+
+def process_video_full(path: str | Path, utt_type: str, label: str, speaker_id: str,
+                       meta: dict | None = None,
+                       model_path: str | Path = DEFAULT_MODEL_PATH,
+                       landmarker: FaceLandmarker | None = None,
+                       sync_crops: bool = False) -> tuple[Utterance, list[FrameResult]]:
+    # 인증용: 발화와 함께 프레임별 결과(정렬된 얼굴 포함)도 돌려줌. sync_crops 면 SyncNet 용 얼굴 224x224 도
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise IOError(f"영상을 열 수 없습니다: {path}")
@@ -113,6 +122,9 @@ def process_video(path: str | Path, utt_type: str, label: str, speaker_id: str,
         for k, src_idx in enumerate(picks):
             if src_idx not in cache:
                 cache[src_idx] = process_frame(frames[src_idx], k / TARGET_FPS, lmk)
+                if sync_crops and cache[src_idx].face_found:
+                    from src.voice.syncnet import face_crop
+                    cache[src_idx].sync_crop = face_crop(frames[src_idx], cache[src_idx].bbox)
             results.append(cache[src_idx])
     finally:
         if landmarker is None:
@@ -120,4 +132,4 @@ def process_video(path: str | Path, utt_type: str, label: str, speaker_id: str,
 
     meta = dict(meta or {})
     meta.update(source=str(path), source_fps=float(src_fps), source_frames=len(frames))
-    return frames_to_utterance(results, utt_type, label, speaker_id, meta)
+    return frames_to_utterance(results, utt_type, label, speaker_id, meta), results

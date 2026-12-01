@@ -1,6 +1,7 @@
 # 입술 개인화 v2: 입술 좌표 시퀀스 -> 화자 임베딩 (같은 숫자를 말한 같은 사람끼리 가깝게 학습)
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -13,7 +14,6 @@ from src.personalization.dtw import features as dtw_features
 
 
 def seq_features(utt: Utterance) -> np.ndarray:
-    # 좌표 (T, 80) + 프레임 간 변화량 (T, 80)
     x = dtw_features(utt).astype(np.float32)
     d = np.diff(x, axis=0, prepend=x[:1])
     return np.concatenate([x, d], axis=1)
@@ -36,7 +36,7 @@ class LipEncoder(nn.Module):
             h = block(h.transpose(1, 2)).transpose(1, 2) * m  # 패딩 프레임이 실제 프레임에 섞이지 않게
         n = m.sum(1).clamp(min=1.0)
         mean = (h * m).sum(1) / n
-        std = (((h - mean.unsqueeze(1)) ** 2 * m).sum(1) / n).clamp(min=1e-6).sqrt()  # 시간축 평균, 표준편차 풀링
+        std = (((h - mean.unsqueeze(1)) ** 2 * m).sum(1) / n).clamp(min=1e-6).sqrt()
         return F.normalize(self.proj(torch.cat([mean, std], dim=-1)), dim=-1)
 
 
@@ -51,10 +51,11 @@ def collate(seqs: list[np.ndarray], mu: np.ndarray, sd: np.ndarray) -> tuple[tor
 
 
 def save_checkpoint(path: str | Path, model: LipEncoder, mu: np.ndarray, sd: np.ndarray,
-                    cfg: dict, split: dict) -> None:
+                    cfg: dict, split: dict, meta: dict | None = None) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"state_dict": model.state_dict(), "mu": mu, "sd": sd, "cfg": cfg, "split": split}, path)
+    torch.save({"state_dict": model.state_dict(), "mu": mu, "sd": sd, "cfg": cfg, "split": split,
+                "meta": meta or {}}, path)
 
 
 def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[LipEncoder, dict]:
@@ -65,17 +66,26 @@ def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[LipEncoder, 
     return model, ckpt
 
 
+TEMPLATES = ("mean", "nearest")
+
+
 class SiamesePersonalizer:
     method = "siamese"
 
-    def __init__(self, model_path: str | Path, threshold: float = 0.5, device: str = "cpu"):
+    def __init__(self, model_path: str | Path, threshold: float = 0.5, device: str = "cpu",
+                 template: str = "mean"):
+        if template not in TEMPLATES:
+            raise ValueError(f"template 은 {TEMPLATES} 중 하나: {template}")
         self.model_path = str(model_path)
         self.model, ckpt = load_checkpoint(model_path, device)
         self.mu, self.sd = ckpt["mu"], ckpt["sd"]
         self.split = ckpt.get("split", {})
+        self.meta = ckpt.get("meta", {})
         self.threshold = threshold
         self.device = device
+        self.template = template
         self.templates: dict[str, np.ndarray] = {}
+        self.n_base: dict[str, int] = {}
 
     @torch.no_grad()
     def embed(self, utts: list[Utterance]) -> np.ndarray:
@@ -83,25 +93,50 @@ class SiamesePersonalizer:
         return self.model(x.to(self.device), mask.to(self.device)).cpu().numpy()
 
     def enroll(self, user_id: str, utts: list[Utterance]) -> None:
-        c = self.embed(utts).mean(0)
-        self.templates[user_id] = c / max(np.linalg.norm(c), 1e-9)
+        e = self.embed(utts)
+        if self.template == "mean":
+            c = e.mean(0)
+            e = (c / max(np.linalg.norm(c), 1e-9))[None]
+        self.templates[user_id] = e
+        self.n_base[user_id] = len(e)
+
+    def add_templates(self, user_id: str, utts: list[Utterance], max_templates: int = 10) -> None:
+        # 템플릿 갱신: 처음 등록한 것은 남기고, 추가분은 오래된 것부터 교체
+        if self.template != "nearest":
+            raise ValueError("템플릿 갱신은 template='nearest' 에서만 지원합니다.")
+        t = self.templates[user_id]
+        base = self.n_base.get(user_id, len(t))
+        t = np.concatenate([t, self.embed(utts)])
+        keep = max(max_templates, base)
+        if len(t) > keep:
+            t = np.concatenate([t[:base], t[len(t) - (keep - base):]]) if keep > base else t[:base]
+        self.templates[user_id] = t
 
     def save(self, path: str | Path) -> None:
-        # 등록 템플릿(사용자별 임베딩)만 저장, 가중치는 model_path 의 체크포인트를 그대로 씀
+        # 가중치는 저장하지 않음 (model_path 체크포인트를 그대로 씀)
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         users = sorted(self.templates)
-        vecs = np.stack([self.templates[u] for u in users]) if users else np.zeros((0, 1), np.float32)
-        np.savez_compressed(path, users=np.array(users), vecs=vecs, model_path=self.model_path)
+        rows = [u for u in users for _ in self.templates[u]]
+        vecs = np.concatenate([self.templates[u] for u in users]) if users else np.zeros((0, 1), np.float32)
+        np.savez_compressed(path, users=np.array(rows), vecs=vecs, model_path=self.model_path,
+                            template=self.template, n_base=json.dumps(self.n_base))
 
     def load_templates(self, path: str | Path) -> None:
         with np.load(path, allow_pickle=False) as z:
-            self.templates.update({str(u): v for u, v in zip(z["users"], z["vecs"])})
+            if "template" in z.files:
+                self.template = str(z["template"])
+            grouped: dict[str, list[np.ndarray]] = {}
+            for u, v in zip(z["users"], z["vecs"]):
+                grouped.setdefault(str(u), []).append(v)
+            base = json.loads(str(z["n_base"])) if "n_base" in z.files else {}
+        self.templates.update({u: np.stack(vs) for u, vs in grouped.items()})
+        self.n_base.update({u: base.get(u, len(vs)) for u, vs in grouped.items()})
 
     def score(self, user_id: str, utt: Utterance) -> PersonalScore:
         if user_id not in self.templates:
             raise KeyError(f"등록되지 않은 사용자: {user_id}")
-        cos = float(self.embed([utt])[0] @ self.templates[user_id])
-        s = (cos + 1.0) / 2.0  # 코사인 유사도 [-1, 1] -> [0, 1]
+        cos = float((self.templates[user_id] @ self.embed([utt])[0]).max())
+        s = (cos + 1.0) / 2.0
         return PersonalScore(user_id=user_id, distance=1.0 - cos, score=s,
                              passed=s >= self.threshold, method=self.method)
