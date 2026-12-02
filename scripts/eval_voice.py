@@ -45,7 +45,10 @@ def main() -> None:
     args = ap.parse_args()
 
     cfg = load_config("personalization")
-    lead, max_lag = cfg.get("voice", {}).get("lead_sec", 0.2), cfg.get("sync", {}).get("max_lag_frames", 5)
+    lead = cfg.get("voice", {}).get("lead_sec", 0.2)
+    sc = cfg.get("sync", {})
+    skw = {"max_lag": sc.get("max_lag_frames", 5), "mode": sc.get("mode", "level"),
+           "lag_range": tuple(sc["lag_range"]) if sc.get("lag_range") else None}  # 인증과 같은 설정으로
     clips = defaultdict(lambda: defaultdict(lambda: {"enroll": [], "challenge": []}))
     for p in sorted(Path(args.data).rglob("*.npz")):
         if not p.name.startswith(ENROLL_PREFIX + ("challenge_",)):
@@ -117,17 +120,17 @@ def main() -> None:
             e, thr = eer(g_all, i_all)
             print(f"  -> {kind} 사람별 EER 평균 {np.mean([r['eer'] for r in sel]):.1%}, 합친 EER {e:.1%}, 합친 임계값 {thr:.3f}")
 
-    print("\n[입-소리 동기] 자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리 (더빙 공격)")
+    print(f"\n[입-소리 동기, {sc.get('mode', 'level')}] 자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리 (더빙 공격)")
     allc = [(s, c) for s in speakers for ss in clips[s].values() for c in ss["challenge"] + ss["enroll"]]
     gen, imp, lags = [], [], []
     for s, (u, x, sr, off, _) in allc:
         start = max(0.0, (u.meta.get("prompt_onsets_sec") or [0.0])[0] - lead)
-        r, lag = sync_score(u.lip_lm, u.valid, u.fps, x, sr, off, start, max_lag)
+        r, lag = sync_score(u.lip_lm, u.valid, u.fps, x, sr, off, start, **skw)
         gen.append(r)
         lags.append(lag)
         others = [c for t, c in allc if t != s]
         for (_, x2, sr2, off2, _) in rng.sample(others, min(3, len(others))):
-            imp.append(sync_score(u.lip_lm, u.valid, u.fps, x2, sr2, off, start, max_lag)[0])
+            imp.append(sync_score(u.lip_lm, u.valid, u.fps, x2, sr2, off, start, **skw)[0])
     if gen and imp:
         e, thr = eer(gen, imp)
         print(f"  EER {e:.1%} | 진짜 평균 {np.mean(gen):.3f} | 더빙 평균 {np.mean(imp):.3f} | 임계값 {thr:.3f} "
