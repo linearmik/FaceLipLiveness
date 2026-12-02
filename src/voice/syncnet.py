@@ -174,7 +174,7 @@ def conf_from_feats(lip, aud, start_frame: int = 0, vshift: int = 15, active=Non
     lip, aud = lip[start_frame:T], aud[start_frame:T]
     audp = torch.nn.functional.pad(aud, (0, 0, vshift, vshift))
     rows = range(len(lip))
-    if active is not None:  # 말한 프레임만 평균 (조용한 구간은 판단 근거가 없어 점수를 흐림)
+    if active is not None:
         sel = [i for i in rows if start_frame + i < len(active) and active[start_frame + i]]
         rows = sel if len(sel) >= 5 else rows
     win = 2 * vshift + 1

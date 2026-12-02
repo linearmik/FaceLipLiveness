@@ -101,7 +101,7 @@ def process_video_full(path: str | Path, utt_type: str, label: str, speaker_id: 
                        model_path: str | Path = DEFAULT_MODEL_PATH,
                        landmarker: FaceLandmarker | None = None,
                        sync_crops: bool = False) -> tuple[Utterance, list[FrameResult]]:
-    # 인증용: 발화와 함께 프레임별 결과(정렬된 얼굴 포함)도 돌려줌. sync_crops 면 SyncNet 용 얼굴 224x224 도
+    # 인증용: 프레임별 결과(정렬 얼굴, sync_crops 면 SyncNet 얼굴)도 돌려줌
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise IOError(f"영상을 열 수 없습니다: {path}")

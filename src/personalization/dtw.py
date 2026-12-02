@@ -1,4 +1,4 @@
-# 입술 개인화 v1: 고정 문장 입술 좌표 시퀀스를 DTW 거리로 등록 템플릿과 비교
+# 입술 개인화 v1: 입술 좌표 시퀀스를 DTW 거리로 등록 템플릿과 비교
 from __future__ import annotations
 
 import json
@@ -11,7 +11,6 @@ from src.common.types import PersonalScore, Utterance
 
 
 def owner_of(utt: Utterance) -> str:
-    # fixed 발화의 문장 주인 (본인 발화면 speaker_id, 모방이면 label)
     return utt.speaker_id if utt.label == "fixed" else utt.label
 
 
@@ -23,7 +22,7 @@ _INNER_TOP, _INNER_BOTTOM = 1, 2  # LIP_IDX 안에서 13(윗입술 안쪽), 14(�
 
 
 def speaking_span(lip_lm: np.ndarray, margin: int = 3, ratio: float = 0.3) -> tuple[int, int]:
-    # 입 벌림이 (최소 + ratio * 범위)를 넘는 첫 프레임 ~ 마지막 프레임, 앞뒤 margin 여유
+    # 입 벌림이 (최소 + ratio * 범위)를 넘는 구간 ± margin
     opening = lip_lm[:, _INNER_BOTTOM, 1] - lip_lm[:, _INNER_TOP, 1]
     lo, hi = float(opening.min()), float(opening.max())
     active = np.where(opening > lo + ratio * (hi - lo))[0]
@@ -36,7 +35,7 @@ def features(utt: Utterance) -> np.ndarray:
     seq = utt.lip_lm.reshape(utt.num_frames, -1).astype(np.float64)
     lm, valid = utt.lip_lm, utt.valid
     onsets = utt.meta.get("prompt_onsets_sec")
-    if onsets:  # 녹화 도구 영상: 숫자가 뜨기 전은 버리고, 입이 움직인 구간만 (GRID 는 이미 단어 구간이라 해당 없음)
+    if onsets:  # 녹화 영상: 문구가 뜨기 전은 버리고 입이 움직인 구간만
         start = min(int(onsets[0] * utt.fps), len(seq) - 1)
         seq, lm, valid = seq[start:], lm[start:], valid[start:]
         a, b = speaking_span(lm)
@@ -84,7 +83,7 @@ class DTWPersonalizer:
         x = features(utt)
         if self.feat == "pos":
             return x
-        # 좌표 + 변화량을 학습 데이터 기준으로 표준화 (변화량 값이 작아 그냥 붙이면 거의 무시됨)
+        # 변화량은 값이 작아 표준화하지 않으면 거의 무시됨
         x = np.concatenate([x, np.diff(x, axis=0, prepend=x[:1])], axis=1)
         return (x - self.mu) / self.sd
 
@@ -103,7 +102,6 @@ class DTWPersonalizer:
         self._update_ref(user_id)
 
     def add_templates(self, user_id: str, utts: list[Utterance], max_templates: int = 10) -> None:
-        # 템플릿 갱신: 처음 등록한 것은 남기고, 추가분은 오래된 것부터 교체
         ts, base = self.templates[user_id], self.n_base.get(user_id, len(self.templates[user_id]))
         ts += [self._features(u) for u in utts]
         while len(ts) > max(max_templates, base):

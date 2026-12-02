@@ -101,7 +101,6 @@ class SiamesePersonalizer:
         self.n_base[user_id] = len(e)
 
     def add_templates(self, user_id: str, utts: list[Utterance], max_templates: int = 10) -> None:
-        # 템플릿 갱신: 처음 등록한 것은 남기고, 추가분은 오래된 것부터 교체
         if self.template != "nearest":
             raise ValueError("템플릿 갱신은 template='nearest' 에서만 지원합니다.")
         t = self.templates[user_id]

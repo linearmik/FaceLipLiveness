@@ -58,7 +58,7 @@ def clip_audio(npz_or_video: str | Path, meta: dict | None = None) -> tuple[np.n
 
 def trim_silence(audio: np.ndarray, sr: int = SR, floor_db: float = 12.0, rel_db: float = -30.0,
                  margin_sec: float = 0.1, frame_sec: float = 0.02) -> np.ndarray:
-    # 배경 소음(하위 20%) 기준으로 말한 구간만 남김 (최대 소리 기준만 쓰면 카페 소음도 말로 잡힘)
+    # 배경 소음 기준으로 말한 구간만 (최대 소리 기준만 쓰면 소음도 말로 잡힘)
     n = max(1, int(frame_sec * sr))
     k = len(audio) // n
     if k == 0:
@@ -80,8 +80,8 @@ def align_to_video(audio: np.ndarray, sr: int, offset_sec: float) -> np.ndarray:
 
 
 class MicRecorder:
-    # 마이크는 처음 한 번만 열고 계속 켜 둔 채 start~stop 구간만 잘라 줌 (맥에서 영상마다 열고 닫으면 가끔 멈춤)
-    # start_time 은 영상과 같은 time.perf_counter 기준
+    # 마이크는 한 번만 열고 start~stop 구간만 잘라 줌 (맥에서 매번 열고 닫으면 가끔 멈춤)
+    # start_time 은 영상과 같은 time.perf_counter 기준 (입-소리 어긋남 계산에 씀)
     def __init__(self, sr: int = SR, device=None, keep_sec: float = 120.0):
         self.sr, self.device, self.keep_sec = sr, device, keep_sec
         self.blocks: deque[tuple[float, np.ndarray]] = deque()

@@ -39,7 +39,7 @@ def main() -> None:
     ap.add_argument("--min-valid", type=float, default=0.8)
     args = ap.parse_args()
 
-    raw_root, out_root = Path(args.raw_root).resolve(), Path(args.output)  # 상대, 절대 경로 섞여도 되게
+    raw_root, out_root = Path(args.raw_root).resolve(), Path(args.output)
     videos = sorted(p for p in Path(args.input).resolve().rglob("*") if p.suffix.lower() in VIDEO_EXTS)
     if not videos:
         print(f"영상이 없습니다: {args.input}")
@@ -57,13 +57,13 @@ def main() -> None:
             utt_type, label = parse_name(vid.stem)
             meta_path = vid.parent / "meta.json"
             meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
-            sidecar = vid.with_suffix(".json")  # 녹화 도구가 남긴 영상별 정보 (챌린지 시작 시점 등)
+            sidecar = vid.with_suffix(".json")  # 문구 표시 시각, 소리 어긋남 등
             if sidecar.exists():
                 meta.update(json.loads(sidecar.read_text(encoding="utf-8")))
             utt = process_video(vid, utt_type, label, speaker_id=rel.parts[0],
                                 meta=meta, model_path=args.model)
             save_utterance(dst, utt)
-            if vid.with_suffix(".wav").exists():  # 목소리 개인화, 입-소리 동기 검사용
+            if vid.with_suffix(".wav").exists():
                 shutil.copy2(vid.with_suffix(".wav"), dst.with_suffix(".wav"))
         except Exception as e:
             n_fail += 1
