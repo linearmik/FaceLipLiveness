@@ -138,7 +138,7 @@ def record_clip(cap, item: Item, lead: float, tail: float, show, mic=None):
         now = time.perf_counter() - t0
         if not ok or now > total:
             break
-        frames.append(f)
+        frames.append(cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1])  # 원본으로 들고 있으면 챌린지 1개에 1GB 넘어 맥이 강제 종료함
         ts.append(now)
         text = next((s for a, b, s in schedule if a <= now < b), "")
         show(f, text, recording=True)
@@ -155,10 +155,11 @@ def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args
               audio=None, audio_offset=None) -> float:
     # 웹캠 실제 fps 는 표기와 다를 수 있어 타임스탬프로 계산
     fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 else 30.0
-    h, w = frames[0].shape[:2]
+    decode = lambda f: cv2.imdecode(f, cv2.IMREAD_COLOR) if f.ndim == 1 else f
+    h, w = decode(frames[0]).shape[:2]
     vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
     for f in frames:
-        vw.write(f)
+        vw.write(decode(f))  # 한 장씩 풀어서 저장 (한꺼번에 풀면 다시 1GB)
     vw.release()
     sidecar = {
         "utt_type": item.utt_type, "label": item.label, "fps_measured": round(fps, 3),
