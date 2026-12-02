@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 from src.preprocess import process_video_full  # noqa: E402
 from src.preprocess.landmarker import FaceLandmarker  # noqa: E402
-from src.voice import read_wav, sync_score  # noqa: E402
+from src.voice import read_wav, speech_frames, sync_score  # noqa: E402
 
 
 def auc(own, other) -> float:
@@ -27,6 +27,7 @@ def main() -> None:
     ap.add_argument("--n-swap", type=int, default=3, help="영상마다 섞어 볼 다른 영상 소리 수")
     ap.add_argument("--max-clips", type=int, default=40, help="폴더마다 최대 영상 수 (SyncNet 이 CPU 에서 느려서)")
     ap.add_argument("--no-syncnet", action="store_true")
+    ap.add_argument("--only", default="", help="이 이름으로 시작하는 영상만 (예: challenge = 실제 인증과 같은 챌린지 영상)")
     args = ap.parse_args()
 
     if not args.no_syncnet:
@@ -36,7 +37,7 @@ def main() -> None:
     lmk = FaceLandmarker(video_mode=True)
     try:
         for d in args.dirs:
-            vids = [v for v in sorted(Path(d).glob("*.mp4")) if v.with_suffix(".wav").exists()][:args.max_clips]
+            vids = [v for v in sorted(Path(d).glob(f"{args.only}*.mp4")) if v.with_suffix(".wav").exists()][:args.max_clips]
             for v in vids:
                 side = json.loads(v.with_suffix(".json").read_text(encoding="utf-8"))
                 utt, frames = process_video_full(v, "word", "", Path(d).parent.name, landmarker=lmk,
@@ -71,26 +72,32 @@ def main() -> None:
         line = f"{name:<26} 자기 {np.mean(own):+.2f} | 같은 사람 다른 영상 {np.mean(same) if same else float('nan'):+.2f} (구별률 {auc(own, same) if same else float('nan'):.0%})"
         print(line + (f" | 다른 사람 {np.mean(diff):+.2f} (구별률 {auc(own, diff):.0%})" if diff else ""))
     if not args.no_syncnet:
+        from src.common.metrics import eer
         from src.voice.syncnet import conf_from_feats
-        own, same, diff, offs = [], [], [], []
-        for i, c in enumerate(clips):
-            sf = int(c["start"] * 25)
-            r, off = conf_from_feats(c["lip"], c["aud"], sf)
-            own.append(r)
-            offs.append(off)
-            for j in rng.choice([k for k in range(len(clips)) if k != i], min(args.n_swap, len(clips) - 1), replace=False):
-                o = clips[j]
-                (same if o["spk"] == c["spk"] else diff).append(conf_from_feats(c["lip"], o["aud"], sf)[0])
-        line = f"{'syncnet (확신도)':<26} 자기 {np.mean(own):+.2f} | 같은 사람 다른 영상 {np.mean(same) if same else float('nan'):+.2f} (구별률 {auc(own, same) if same else float('nan'):.0%})"
-        print(line + (f" | 다른 사람 {np.mean(diff):+.2f} (구별률 {auc(own, diff):.0%})" if diff else ""))
+        for speech_only in (False, True):
+            own, same, diff, offs = [], [], [], []
+            rng = np.random.default_rng(1)
+            for i, c in enumerate(clips):
+                sf = int(c["start"] * 25)
+                n = len(c["lip"]) + 4
+                act = lambda o: speech_frames(o["audio"], o["sr"], c["off"], n, 25.0) if speech_only else None
+                r, off = conf_from_feats(c["lip"], c["aud"], sf, active=act(c))
+                own.append(r)
+                offs.append(off)
+                for j in rng.choice([k for k in range(len(clips)) if k != i], min(args.n_swap, len(clips) - 1), replace=False):
+                    o = clips[j]
+                    (same if o["spk"] == c["spk"] else diff).append(conf_from_feats(c["lip"], o["aud"], sf, active=act(o))[0])
+            name = "syncnet 말한 구간만" if speech_only else "syncnet (확신도)"
+            line = f"{name:<26} 자기 {np.mean(own):+.2f} | 같은 사람 다른 영상 {np.mean(same) if same else float('nan'):+.2f} (구별률 {auc(own, same) if same else float('nan'):.0%})"
+            print(line + (f" | 다른 사람 {np.mean(diff):+.2f} (구별률 {auc(own, diff):.0%})" if diff else ""))
+            if diff:
+                e, thr = eer(own, diff)
+                tops = []
+                for frr in (0.05, 0.10):
+                    t = float(np.quantile(own, frr))
+                    tops.append(f"본인 거부 {frr:.0%} 일 때 임계값 {t:.2f}, 다른 사람 통과 {np.mean(np.array(diff) >= t):.0%}")
+                print("   " + " / ".join(tops) + f" / EER {e:.1%} (임계값 {thr:.2f})")
         print(f"   syncnet 어긋남 중앙값 {int(np.median(offs))}프레임 (0 근처면 녹음 시각 맞춤이 잘 된 것)")
-        if diff:
-            from src.common.metrics import eer
-            e, thr = eer(own, diff)
-            for frr in (0.05, 0.10):
-                t = float(np.quantile(own, frr))
-                print(f"   임계값 {t:.2f}: 본인 거부 {frr:.0%}, 다른 사람 소리 통과 {np.mean(np.array(diff) >= t):.0%}")
-            print(f"   EER {e:.1%} (임계값 {thr:.2f})")
     print("\n구별률 = 자기 소리 점수가 다른 소리 점수보다 높을 확률 (50% 동전 던지기, 100% 완벽)")
 
 

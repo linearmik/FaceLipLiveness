@@ -23,6 +23,14 @@ def loudness(audio: np.ndarray, sr: int, offset_sec: float, n_frames: int, fps: 
     return out
 
 
+def speech_frames(audio: np.ndarray, sr: int, offset_sec: float, n_frames: int, fps: float,
+                  floor_db: float = 6.0, pad: int = 3) -> np.ndarray:
+    # 소리가 배경(하위 20%)보다 floor_db 이상 큰 프레임 ±pad (영상 프레임 기준 bool)
+    ld = loudness(audio, sr, offset_sec, n_frames, fps)
+    on = ld > np.percentile(ld, 20) + np.log(10 ** (floor_db / 20))
+    return np.convolve(on.astype(float), np.ones(2 * pad + 1), "same") > 0
+
+
 def _smooth(x: np.ndarray, k: int = 3) -> np.ndarray:
     return np.convolve(x, np.ones(k) / k, "same") if len(x) >= k else x
 
