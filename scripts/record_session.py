@@ -114,6 +114,25 @@ def build_items(args, rng: random.Random) -> list[Item]:
     return items
 
 
+def skip_done(items: list[Item], session_dir: Path) -> list[Item]:
+    # --resume: 이 세션에 이미 저장된 만큼 빼고 남은 것만 (단어는 번호별 개수, 그 외는 단어별, 챌린지는 개수)
+    done: dict[tuple, int] = {}
+    for js in session_dir.glob("*.json"):
+        if js.name == "meta.json" or not js.with_suffix(".mp4").exists():
+            continue
+        m = json.loads(js.read_text(encoding="utf-8"))
+        key = ("challenge",) if m.get("utt_type") == "challenge" else (m.get("utt_type"), m.get("label"), m.get("text"))
+        done[key] = done.get(key, 0) + 1
+    out = []
+    for it in items:
+        key = ("challenge",) if it.utt_type == "challenge" else (it.utt_type, it.label, it.meta.get("text"))
+        if done.get(key, 0) > 0:
+            done[key] -= 1
+        else:
+            out.append(it)
+    return out
+
+
 def next_path(session_dir: Path, item: Item) -> Path:
     stem = "fixed" if item.label == "fixed" else f"{item.utt_type}_{item.label}"
     r = 1
@@ -197,6 +216,7 @@ def main() -> None:
     ap.add_argument("--light", default="normal", help="bright / normal / backlight")
     ap.add_argument("--glasses", action="store_true")
     ap.add_argument("--cam", type=int, default=0)
+    ap.add_argument("--resume", action="store_true", help="이 세션에 이미 찍은 것은 건너뛰고 남은 것만 녹화")
     ap.add_argument("--no-audio", action="store_true", help="마이크 녹음 끄기 (기본: 영상과 함께 16kHz wav 저장)")
     ap.add_argument("--mic", default=None, help="마이크 장치 번호나 이름 (python -m sounddevice 로 목록 확인)")
     ap.add_argument("--seed", type=int, default=None)
@@ -219,6 +239,10 @@ def main() -> None:
         }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     items = build_items(args, random.Random(args.seed))
+    if args.resume:
+        n = len(items)
+        items = skip_done(items, session_dir)
+        print(f"[resume] 이미 찍은 {n - len(items)}개 건너뜀, 남은 {len(items)}개")
     cap = cv2.VideoCapture(args.cam)
     if not cap.isOpened():
         sys.exit("웹캠을 열 수 없습니다. 카메라 권한을 확인하세요.")
