@@ -12,7 +12,7 @@ from src.common.metrics import eer
 
 def score_digits(model, data: dict, n_enroll: int, impostor_per_speaker: int, rng: random.Random,
                  log=print) -> tuple[dict, list[str], list[dict], dict]:
-    # 화자별 숫자마다 앞 n_enroll 개로 등록, 나머지 본인 발화와 같은 숫자를 말한 타인 발화를 채점
+    # 숫자마다 앞 n_enroll 개로 등록, 나머지 본인 발화와 같은 숫자의 타인 발화를 채점
     tests: dict[tuple[str, int], list] = {}
     for spk, digits in data.items():
         for d, utts in digits.items():

@@ -14,7 +14,7 @@ from src.common.config import ROOT, load_config, load_thresholds
 from src.common.types import Decision, FrameResult, PersonalScore, Utterance
 from src.personalization import load_default_personalizer
 from src.preprocess import select_quality_frames
-from src.voice import align_to_video, crop, sync_score
+from src.voice import align_to_video, crop, speech_frames, sync_score
 
 CHALLENGE_ERRORS = {ChallengeExpiredError: "CHALLENGE_EXPIRED", ChallengeReusedError: "CHALLENGE_REUSED",
                     ChallengeNotFoundError: "CHALLENGE_NOT_FOUND"}
@@ -79,8 +79,11 @@ class Authenticator:
              start_sec: float) -> float:
         c = self.sync_cfg
         if c.get("method", "envelope") == "syncnet":
-            from src.voice.syncnet import crops_array, sync_offset_conf
-            return sync_offset_conf(crops_array(frames), audio, sr, offset, int(start_sec * utt.fps))[0]
+            from src.voice.syncnet import aud_feats, conf_from_feats, crops_array, lip_feats
+            crops = crops_array(frames)
+            act = speech_frames(audio, sr, offset, len(crops), utt.fps) if c.get("speech_only") else None
+            return conf_from_feats(lip_feats(crops), aud_feats(audio, sr, offset, len(crops)), int(start_sec * utt.fps),
+                                   active=act)[0]
         lr = c.get("lag_range")
         return sync_score(utt.lip_lm, utt.valid, utt.fps, audio, sr, offset, start_sec, c.get("max_lag_frames", 5),
                           c.get("mode", "level"), lag_range=tuple(lr) if lr else None)[0]

@@ -1,9 +1,12 @@
 # 마이크 녹음, wav, 영상 시간축 맞추기 (16kHz 모노)
 from __future__ import annotations
 
+import atexit
 import json
+import threading
 import time
 import wave
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -55,7 +58,7 @@ def clip_audio(npz_or_video: str | Path, meta: dict | None = None) -> tuple[np.n
 
 def trim_silence(audio: np.ndarray, sr: int = SR, floor_db: float = 12.0, rel_db: float = -30.0,
                  margin_sec: float = 0.1, frame_sec: float = 0.02) -> np.ndarray:
-    # 배경 소음(하위 20%) 기준으로 말한 구간만 남김 (최대 소리 기준만 쓰면 카페 소음도 말로 잡힘)
+    # 배경 소음 기준으로 말한 구간만 (최대 소리 기준만 쓰면 소음도 말로 잡힘)
     n = max(1, int(frame_sec * sr))
     k = len(audio) // n
     if k == 0:
@@ -77,28 +80,52 @@ def align_to_video(audio: np.ndarray, sr: int, offset_sec: float) -> np.ndarray:
 
 
 class MicRecorder:
-    # start_time 은 영상과 같은 time.perf_counter 기준
-    def __init__(self, sr: int = SR, device=None):
-        self.sr, self.device = sr, device
-        self.chunks: list[np.ndarray] = []
+    # 마이크는 한 번만 열고 start~stop 구간만 잘라 줌 (맥에서 매번 열고 닫으면 가끔 멈춤)
+    # start_time 은 영상과 같은 time.perf_counter 기준 (입-소리 어긋남 계산에 씀)
+    def __init__(self, sr: int = SR, device=None, keep_sec: float = 120.0):
+        self.sr, self.device, self.keep_sec = sr, device, keep_sec
+        self.blocks: deque[tuple[float, np.ndarray]] = deque()
+        self.lock = threading.Lock()
         self.start_time: float | None = None
+        self._mark: float | None = None
         self._stream = None
 
     def _cb(self, indata, frames, t, status):
-        if self.start_time is None:
-            self.start_time = time.perf_counter() - frames / self.sr
-        self.chunks.append(indata[:, 0].copy())
+        t_first = time.perf_counter() - frames / self.sr
+        with self.lock:
+            self.blocks.append((t_first, indata[:, 0].copy()))
+            while self.blocks and t_first - self.blocks[0][0] > self.keep_sec:
+                self.blocks.popleft()
 
-    def start(self) -> None:
+    def _open(self) -> None:
         import sounddevice as sd
-        self.chunks, self.start_time = [], None
         self._stream = sd.InputStream(samplerate=self.sr, channels=1, dtype="float32", callback=self._cb,
                                       device=self.device)
         self._stream.start()
+        atexit.register(self.close)
+        time.sleep(0.3)  # 처음 열 때 마이크가 소리를 보내기 시작할 때까지
+
+    def start(self) -> None:
+        if self._stream is None:
+            self._open()
+        self.start_time, self._mark = None, time.perf_counter()
 
     def stop(self) -> np.ndarray:
+        if self._mark is None:
+            return np.zeros(0, np.float32)
+        time.sleep(2 * 1024 / self.sr)  # 마지막 블록이 들어올 때까지
+        with self.lock:
+            sel = [(t, b) for t, b in self.blocks if t + len(b) / self.sr > self._mark]
+        self._mark = None
+        if not sel:
+            return np.zeros(0, np.float32)
+        self.start_time = sel[0][0]
+        return np.concatenate([b for _, b in sel])
+
+    def close(self) -> None:
         if self._stream is not None:
-            self._stream.stop()
-            self._stream.close()
-            self._stream = None
-        return np.concatenate(self.chunks) if self.chunks else np.zeros(0, np.float32)
+            try:
+                self._stream.stop()
+                self._stream.close()
+            finally:
+                self._stream = None

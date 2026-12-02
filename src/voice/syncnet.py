@@ -165,7 +165,7 @@ def aud_feats(audio: np.ndarray, sr: int, offset_sec: float, n_frames: int, mode
     return torch.cat(out) if out else torch.zeros(0, 1024)
 
 
-def conf_from_feats(lip, aud, start_frame: int = 0, vshift: int = 15) -> tuple[float, int]:
+def conf_from_feats(lip, aud, start_frame: int = 0, vshift: int = 15, active=None) -> tuple[float, int]:
     # 확신도 = 어긋남별 평균 거리의 중앙값 - 최솟값 (클수록 입과 소리가 맞음)
     import torch
     T = min(len(lip), len(aud))
@@ -173,9 +173,13 @@ def conf_from_feats(lip, aud, start_frame: int = 0, vshift: int = 15) -> tuple[f
         return 0.0, 0
     lip, aud = lip[start_frame:T], aud[start_frame:T]
     audp = torch.nn.functional.pad(aud, (0, 0, vshift, vshift))
+    rows = range(len(lip))
+    if active is not None:
+        sel = [i for i in rows if start_frame + i < len(active) and active[start_frame + i]]
+        rows = sel if len(sel) >= 5 else rows
     win = 2 * vshift + 1
     d = torch.stack([torch.nn.functional.pairwise_distance(lip[[i]].repeat(win, 1), audp[i:i + win])
-                     for i in range(len(lip))])
+                     for i in rows])
     md = d.mean(0)
     mn, idx = torch.min(md, 0)
     return float(torch.median(md) - mn), int(vshift - idx)

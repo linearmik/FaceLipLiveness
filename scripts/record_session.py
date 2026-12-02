@@ -1,7 +1,6 @@
 # 데이터 수집 녹화 도구: space 녹화, r 마지막 다시, s 건너뛰기, q 종료
 # 종류(--types): word 챌린지 단어 단독 -> word_<번호>_r1.mp4, other 챌린지에 없는 단어("그 외") -> word_other_r1.mp4,
 #   fixed 고정 개인 문장, challenge 랜덤 단어 시퀀스, digit 예전 숫자 단독 (기본값 아님)
-# 모방 녹화: --imitate S001 --fixed-text "S001의 문장" -> fixed_S001_r1.mp4
 from __future__ import annotations
 
 import argparse
@@ -57,7 +56,7 @@ def draw_text(img: np.ndarray, lines: list[tuple[str, int, tuple]], font_cache: 
     pil = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
     d = ImageDraw.Draw(pil)
     W, H = pil.size
-    k = W / 1280  # 해상도에 맞춰 글자 크기 조정, 얼굴을 가리지 않게 위쪽에 표시
+    k = W / 1280  # 해상도에 맞춰 글자 크기 조정
     y = int(H * 0.04)
     for text, size, color in lines:
         size = max(12, int(size * k))
@@ -68,6 +67,15 @@ def draw_text(img: np.ndarray, lines: list[tuple[str, int, tuple]], font_cache: 
         d.text(((W - w) / 2, y), text, font=font, fill=color, stroke_width=3, stroke_fill=(0, 0, 0))
         y += int(size * 1.3)
     return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
+
+
+def preview(frame: np.ndarray, max_w: int = 960) -> np.ndarray:
+    # 1920 폭 그대로 매 프레임 그리면 렉이 걸림
+    vis = cv2.flip(frame, 1)
+    if vis.shape[1] > max_w:
+        k = max_w / vis.shape[1]
+        vis = cv2.resize(vis, (max_w, int(vis.shape[0] * k)), interpolation=cv2.INTER_AREA)
+    return vis
 
 
 def build_items(args, rng: random.Random) -> list[Item]:
@@ -97,7 +105,7 @@ def build_items(args, rng: random.Random) -> list[Item]:
     if "fixed" in types:
         if not args.fixed_text:
             sys.exit("--fixed-text 로 고정 개인 문장을 넣어 주세요.")
-        label = args.imitate or "fixed"  # 모방이면 label = 따라 한 사람 ID
+        label = args.imitate or "fixed"
         preview = f"{args.imitate} 문장 따라 하기: {args.fixed_text}" if args.imitate else args.fixed_text
         meta = {"text": args.fixed_text, "owner": args.imitate or args.speaker, "imitation": bool(args.imitate)}
         items += [Item("fixed", label, [(args.fixed_text, args.fixed_sec)], preview, dict(meta))
@@ -114,6 +122,25 @@ def build_items(args, rng: random.Random) -> list[Item]:
     return items
 
 
+def skip_done(items: list[Item], session_dir: Path) -> list[Item]:
+    # --resume: 이미 저장된 만큼 빼고 남은 것만
+    done: dict[tuple, int] = {}
+    for js in session_dir.glob("*.json"):
+        if js.name == "meta.json" or not js.with_suffix(".mp4").exists():
+            continue
+        m = json.loads(js.read_text(encoding="utf-8"))
+        key = ("challenge",) if m.get("utt_type") == "challenge" else (m.get("utt_type"), m.get("label"), m.get("text"))
+        done[key] = done.get(key, 0) + 1
+    out = []
+    for it in items:
+        key = ("challenge",) if it.utt_type == "challenge" else (it.utt_type, it.label, it.meta.get("text"))
+        if done.get(key, 0) > 0:
+            done[key] -= 1
+        else:
+            out.append(it)
+    return out
+
+
 def next_path(session_dir: Path, item: Item) -> Path:
     stem = "fixed" if item.label == "fixed" else f"{item.utt_type}_{item.label}"
     r = 1
@@ -123,7 +150,7 @@ def next_path(session_dir: Path, item: Item) -> Path:
 
 
 def record_clip(cap, item: Item, lead: float, tail: float, show, mic=None):
-    # mic 을 주면 소리도 같이 녹음: (frames, ts, onsets, audio, audio_offset_sec)
+    # 반환 (frames, ts, onsets, audio, audio_offset_sec), mic 이 없으면 audio 는 None
     schedule, t = [], lead
     for text, dur in item.prompts:
         schedule.append((t, t + dur, text))
@@ -138,7 +165,7 @@ def record_clip(cap, item: Item, lead: float, tail: float, show, mic=None):
         now = time.perf_counter() - t0
         if not ok or now > total:
             break
-        frames.append(f)
+        frames.append(cv2.imencode(".jpg", f, [cv2.IMWRITE_JPEG_QUALITY, 95])[1])  # 원본으로 들고 있으면 6초에 1GB 넘어 맥이 멈춤
         ts.append(now)
         text = next((s for a, b, s in schedule if a <= now < b), "")
         show(f, text, recording=True)
@@ -155,10 +182,11 @@ def save_clip(path: Path, frames: list, ts: list, item: Item, onsets: list, args
               audio=None, audio_offset=None) -> float:
     # 웹캠 실제 fps 는 표기와 다를 수 있어 타임스탬프로 계산
     fps = (len(ts) - 1) / (ts[-1] - ts[0]) if len(ts) > 1 else 30.0
-    h, w = frames[0].shape[:2]
+    decode = lambda f: cv2.imdecode(f, cv2.IMREAD_COLOR) if f.ndim == 1 else f
+    h, w = decode(frames[0]).shape[:2]
     vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
     for f in frames:
-        vw.write(f)
+        vw.write(decode(f))
     vw.release()
     sidecar = {
         "utt_type": item.utt_type, "label": item.label, "fps_measured": round(fps, 3),
@@ -196,6 +224,7 @@ def main() -> None:
     ap.add_argument("--light", default="normal", help="bright / normal / backlight")
     ap.add_argument("--glasses", action="store_true")
     ap.add_argument("--cam", type=int, default=0)
+    ap.add_argument("--resume", action="store_true", help="이 세션에 이미 찍은 것은 건너뛰고 남은 것만 녹화")
     ap.add_argument("--no-audio", action="store_true", help="마이크 녹음 끄기 (기본: 영상과 함께 16kHz wav 저장)")
     ap.add_argument("--mic", default=None, help="마이크 장치 번호나 이름 (python -m sounddevice 로 목록 확인)")
     ap.add_argument("--seed", type=int, default=None)
@@ -218,6 +247,10 @@ def main() -> None:
         }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     items = build_items(args, random.Random(args.seed))
+    if args.resume:
+        n = len(items)
+        items = skip_done(items, session_dir)
+        print(f"[resume] 이미 찍은 {n - len(items)}개 건너뜀, 남은 {len(items)}개")
     cap = cv2.VideoCapture(args.cam)
     if not cap.isOpened():
         sys.exit("웹캠을 열 수 없습니다. 카메라 권한을 확인하세요.")
@@ -228,7 +261,7 @@ def main() -> None:
     fonts: dict = {}
 
     def show(frame, text, recording=False, sub=None):
-        vis = cv2.flip(frame, 1)  # 화면만 거울 모드, 저장은 원본
+        vis = preview(frame)
         lines = [(text, 120, (255, 255, 255))] if text else []
         if sub:
             lines += [(s, 32, (255, 230, 120)) for s in sub]

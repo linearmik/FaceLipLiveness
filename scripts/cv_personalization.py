@@ -1,4 +1,4 @@
-# 입술 개인화 k-fold 교차 검증: 화자를 k 묶음으로 나눠 샴을 k 번 학습, 모든 화자를 "처음 보는 사람"으로 DTW vs 샴 vs 앙상블 비교
+# 입술 개인화 화자 분리 k-fold 교차 검증: DTW vs 샴 vs 앙상블
 from __future__ import annotations
 
 import argparse
@@ -72,7 +72,7 @@ def main() -> None:
         for method in ("dtw", "siamese"):
             scorer = (SiamesePersonalizer(ckpt, template=args.template) if method == "siamese"
                       else DTWPersonalizer(feat=args.dtw_feat, mu=mu, sd=sd))
-            rng = random.Random(args.seed * 1000 + i)  # 세 방법이 같은 타인 표본, 같은 챌린지로 평가되게 같은 시드
+            rng = random.Random(args.seed * 1000 + i)  # 세 방법이 같은 표본으로 평가되게
             tests, owners, rows, _ = score_digits(scorer, test_data, args.n_enroll,
                                                   args.impostor_per_speaker, rng, log=None)
             fold[method] = (rows, rng.getstate())
@@ -80,7 +80,7 @@ def main() -> None:
         folds.append((i, tests, owners, fold))
 
     for i, tests, owners, fold in folds:
-        # 앙상블 보정값은 이 fold 가 아닌 다른 fold 점수로만 계산 (평가 화자 정보가 새지 않게)
+        # 보정값은 다른 fold 점수로만 (평가 화자 정보가 새지 않게)
         others = [f for j, _, _, f in folds if j != i]
         calib = {m: calibrate([r for f in others for r in f[m][0]]) for m in ("dtw", "siamese")}
         fold["ensemble"] = (fuse_rows(fold["dtw"][0], fold["siamese"][0], calib, args.ensemble_weight),
@@ -129,7 +129,7 @@ def main() -> None:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "splits.json").write_text(json.dumps(splits, indent=2))
-    # 한국어 등 다른 데이터에 앙상블을 쓸 때의 보정값 (전체 fold 점수)
+    # 다른 데이터(한국어)에 쓸 보정값
     save_calib(out / "ensemble_calib.json", {m: calibrate(digit_rows[m]) for m in ("dtw", "siamese")},
                args.ensemble_weight)
     (out / "config.json").write_text(json.dumps({"geo_aug": args.geo_aug, "template": args.template,
