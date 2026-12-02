@@ -45,7 +45,7 @@ def from_webcam(args, user: str):
     fonts: dict = {}
 
     def show(frame, text, recording=False, sub=None):
-        vis = cv2.flip(frame, 1)
+        vis = rs.preview(frame)  # 화면만 거울 모드 + 축소, 저장은 원본
         lines = ([(text, 120, (255, 255, 255))] if text else []) + [(s, 32, (255, 230, 120)) for s in (sub or [])]
         if lines:
             vis = rs.draw_text(vis, lines, fonts)

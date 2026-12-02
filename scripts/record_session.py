@@ -70,6 +70,15 @@ def draw_text(img: np.ndarray, lines: list[tuple[str, int, tuple]], font_cache: 
     return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
 
 
+def preview(frame: np.ndarray, max_w: int = 960) -> np.ndarray:
+    # 미리보기는 줄여서 그림 (1920 폭에 매 프레임 글자를 그리면 렉이 걸림)
+    vis = cv2.flip(frame, 1)
+    if vis.shape[1] > max_w:
+        k = max_w / vis.shape[1]
+        vis = cv2.resize(vis, (max_w, int(vis.shape[0] * k)), interpolation=cv2.INTER_AREA)
+    return vis
+
+
 def build_items(args, rng: random.Random) -> list[Item]:
     items: list[Item] = []
     types = args.types.split(",")
@@ -253,7 +262,7 @@ def main() -> None:
     fonts: dict = {}
 
     def show(frame, text, recording=False, sub=None):
-        vis = cv2.flip(frame, 1)  # 화면만 거울 모드, 저장은 원본
+        vis = preview(frame)  # 화면만 거울 모드 + 축소, 저장은 원본
         lines = [(text, 120, (255, 255, 255))] if text else []
         if sub:
             lines += [(s, 32, (255, 230, 120)) for s in sub]
