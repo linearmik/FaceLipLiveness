@@ -15,7 +15,8 @@ from src.challenge.vocab import OTHER_LABEL, load_vocab
 from src.common.config import DATA_DIR
 from src.common.types import Utterance
 from src.data import Record
-from src.lipreading.audio import SAMPLE_RATE, AudioTrack, audio_window, load_wav, resample, to_audio_tensor
+from src.lipreading.audio import (SAMPLE_RATE, AudioTrack, audio_window, load_wav, resample, shift_to_video,
+                                  to_audio_tensor)
 from src.lipreading.inputs import clip_start, crop_clip, extract_clip, to_olkavs_tensor
 
 RAW_DIR = DATA_DIR / "raw"
@@ -62,8 +63,12 @@ def load_samples(records: list[Record], min_valid: float = 0.8, raw_root: str | 
             skipped += 1
             continue
         audio = None
-        if raw_root is not None and audio_path_for(r, raw_root).exists():
-            audio = resample(load_wav(audio_path_for(r, raw_root)), SAMPLE_RATE)
+        if raw_root is not None:
+            # 원본 녹화 옆, 없으면 전처리 결과 옆 (preprocess_videos.py 가 .wav 를 함께 복사)
+            wav = next((p for p in (audio_path_for(r, raw_root), r.path.with_suffix(".wav")) if p.exists()), None)
+            if wav is not None:
+                track = shift_to_video(load_wav(wav), float(utt.meta.get("audio_offset_sec") or 0.0))
+                audio = resample(track, SAMPLE_RATE)
         out.append(WordSample(utt, label, r.speaker_id, audio))
     return out, skipped
 

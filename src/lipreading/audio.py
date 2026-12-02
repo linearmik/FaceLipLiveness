@@ -3,7 +3,7 @@
 # 입력: 14.4 kHz 모노 원본 파형 (클립마다 평균 0, 표준편차 1) -> 출력: 30 fps, 프레임마다 512차원
 #
 # 음성은 공용 자료형(Utterance)에 넣지 않고 립리딩 안에서만 다룬다. 약속:
-#   - 녹화 영상 <stem>.mp4 옆의 <stem>.wav, 16bit PCM, 0번 샘플 = 영상 첫 프레임 시각
+#   - 녹화 영상 <stem>.mp4 옆의 <stem>.wav, 16bit PCM. 0번 샘플과 영상 첫 프레임의 차이는 .json 의 audio_offset_sec
 #   - 코드 안에서는 AudioTrack(samples, sr) 로 들고 다니며, 0초 = 영상 0초
 from __future__ import annotations
 
@@ -43,6 +43,17 @@ def load_wav(path: str | Path) -> AudioTrack:
     if ch > 1:
         x = x.reshape(-1, ch).mean(axis=1)
     return AudioTrack(x, sr)
+
+
+def shift_to_video(track: AudioTrack, offset_sec: float) -> AudioTrack:
+    # 녹화 도구는 소리 시작 - 영상 첫 프레임 시각을 audio_offset_sec 로 남긴다 (양수: 소리가 늦게 시작)
+    # -> 0번 샘플이 영상 첫 프레임이 되도록 앞을 0 으로 채우거나 잘라낸다
+    n = int(round(abs(offset_sec) * track.sr))
+    if n == 0:
+        return track
+    x = track.samples
+    x = np.concatenate([np.zeros(n, np.float32), x]) if offset_sec > 0 else x[n:]
+    return AudioTrack(x.astype(np.float32), track.sr)
 
 
 def save_wav(path: str | Path, track: AudioTrack) -> None:
