@@ -81,6 +81,7 @@ def test_authenticator_voice_flow(tmp_path, monkeypatch):
     auth = Authenticator(personalizer=VoicePersonalizer(fake_embed), templates_path=tmp_path / "voice.npz",
                          audit_path=tmp_path / "audit.sqlite")
     auth.thr.personal_thr, auth.thr.sync_thr = 0.0, 0.5
+    auth.sync_cfg = {"method": "envelope", "max_lag_frames": 5}  # SyncNet 가중치 없이 흐름만 확인
     auth.enroll("S001", [np.zeros(1)], audios=[tone(200, seed=i) for i in range(3)])
     lm, audio = talking(3, offset=-0.3)
     utt = Utterance(roi=np.zeros((len(lm), 96, 96), np.uint8), lip_lm=lm, valid=np.ones(len(lm), bool),

@@ -84,6 +84,13 @@ def main() -> None:
         line = f"{'syncnet (확신도)':<26} 자기 {np.mean(own):+.2f} | 같은 사람 다른 영상 {np.mean(same) if same else float('nan'):+.2f} (구별률 {auc(own, same) if same else float('nan'):.0%})"
         print(line + (f" | 다른 사람 {np.mean(diff):+.2f} (구별률 {auc(own, diff):.0%})" if diff else ""))
         print(f"   syncnet 어긋남 중앙값 {int(np.median(offs))}프레임 (0 근처면 녹음 시각 맞춤이 잘 된 것)")
+        if diff:
+            from src.common.metrics import eer
+            e, thr = eer(own, diff)
+            for frr in (0.05, 0.10):
+                t = float(np.quantile(own, frr))
+                print(f"   임계값 {t:.2f}: 본인 거부 {frr:.0%}, 다른 사람 소리 통과 {np.mean(np.array(diff) >= t):.0%}")
+            print(f"   EER {e:.1%} (임계값 {thr:.2f})")
     print("\n구별률 = 자기 소리 점수가 다른 소리 점수보다 높을 확률 (50% 동전 던지기, 100% 완벽)")
 
 
