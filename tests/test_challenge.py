@@ -16,7 +16,7 @@ from src.challenge import (
     pick_words,
 )
 from src.challenge.viseme import closest_pairs, select_words, syllables, viseme_distance, visemes
-from src.challenge.vocab import load_distractors, load_vocab, num_classes
+from src.challenge.vocab import load_distractors, load_hard_distractors, load_vocab, num_classes
 from src.common.config import load_config
 
 
@@ -34,6 +34,15 @@ def test_vocab_has_eight_words_and_matches_lipreading_classes():
     assert sorted(words) == list(range(8))
     assert num_classes() == 9 == load_config("lipreading")["num_classes"]
     assert not set(load_distractors()) & set(words.values()), "그 외 단어에 챌린지 단어가 있으면 안 됨"
+
+
+def test_hard_distractors_only_from_distractors(tmp_path):
+    # 더 많이 녹화할 "그 외" 단어는 distractors 안의 단어만 (오타나 챌린지 단어는 걸러진다)
+    assert load_hard_distractors() and set(load_hard_distractors()) <= set(load_distractors())
+    p = tmp_path / "vocab.yaml"
+    p.write_text("words: {0: 자동차}\ndistractors: [우유, 눈썹]\nhard_distractors: [우유, 자동차, 없는말]\n",
+                 encoding="utf-8")
+    assert load_hard_distractors(p) == ["우유"]
 
 
 def test_vocab_words_are_visually_distinct():

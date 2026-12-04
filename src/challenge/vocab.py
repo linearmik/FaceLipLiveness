@@ -35,6 +35,12 @@ def load_distractors(path: str | Path = DEFAULT_VOCAB_PATH) -> list[str]:
     return list(_read(path).get("distractors") or _DEFAULT_DISTRACTORS)
 
 
+def load_hard_distractors(path: str | Path = DEFAULT_VOCAB_PATH) -> list[str]:
+    # 챌린지 단어로 잘못 통과되는 "그 외" 단어 (녹화 때 더 많이 찍는다). distractors 에 없는 단어는 무시
+    allowed = set(load_distractors(path))
+    return [t for t in (_read(path).get("hard_distractors") or []) if t in allowed]
+
+
 def load_roman(path: str | Path = DEFAULT_VOCAB_PATH) -> dict[int, str]:
     # 그림(영어)용 단어 로마자 표기, 없는 단어는 한글 그대로
     words, _ = load_vocab(path)

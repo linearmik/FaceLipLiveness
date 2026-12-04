@@ -1,6 +1,6 @@
 # 데이터 수집 녹화 도구: space 녹화, r 마지막 다시, s 건너뛰기, q 종료
 # 종류(--types): word 챌린지 단어 단독 -> word_<번호>_r1.mp4, other 챌린지에 없는 단어("그 외") -> word_other_r1.mp4,
-#   fixed 고정 개인 문장, challenge 랜덤 단어 시퀀스, digit 예전 숫자 단독 (기본값 아님)
+#   ("그 외" 중 hard_distractors 는 --hard-reps 번), fixed 고정 개인 문장, challenge 랜덤 단어 시퀀스, digit 예전 숫자 단독 (기본값 아님)
 from __future__ import annotations
 
 import argparse
@@ -20,11 +20,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.challenge import pick_words  # noqa: E402
-from src.challenge.vocab import KOREAN_DIGITS, OTHER_LABEL, load_distractors, load_vocab  # noqa: E402
+from src.challenge.vocab import KOREAN_DIGITS, OTHER_LABEL, load_distractors, load_hard_distractors, load_vocab  # noqa: E402
 
 # 단어 표기 + 혼동쌍 + "그 외" 단어는 configs/challenge_vocab.yaml 에서 관리
 WORDS, _ = load_vocab()
 DISTRACTORS = load_distractors()
+HARD_DISTRACTORS = set(load_hard_distractors())  # 잘못 통과되는 "그 외" 단어, --hard-reps 만큼 찍는다
 
 FONT_CANDIDATES = [
     "/System/Library/Fonts/AppleSDGothicNeo.ttc",
@@ -91,7 +92,8 @@ def build_items(args, rng: random.Random) -> list[Item]:
     if "other" in types:
         other_items = [
             Item("word", OTHER_LABEL, [(t, args.slot_sec)], f"{t} (그 외)", {"text": t})
-            for t in DISTRACTORS for _ in range(args.other_reps)
+            for t in DISTRACTORS
+            for _ in range(max(args.other_reps, args.hard_reps) if t in HARD_DISTRACTORS else args.other_reps)
         ]
         rng.shuffle(other_items)
         items += other_items
@@ -211,6 +213,8 @@ def main() -> None:
     ap.add_argument("--types", default="word,other,fixed,challenge", help="word, other, fixed, challenge, digit")
     ap.add_argument("--word-reps", type=int, default=5, help="단어별 반복 횟수")
     ap.add_argument("--other-reps", type=int, default=1, help="'그 외' 단어별 반복 횟수")
+    ap.add_argument("--hard-reps", type=int, default=3,
+                    help="잘못 통과되는 '그 외' 단어(challenge_vocab.yaml hard_distractors) 반복 횟수")
     ap.add_argument("--digit-reps", type=int, default=3)
     ap.add_argument("--fixed-text", default="")
     ap.add_argument("--fixed-reps", type=int, default=5)

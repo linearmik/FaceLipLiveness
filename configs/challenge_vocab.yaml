@@ -28,3 +28,7 @@ confusing_pairs: []
 # "그 외" 클래스로 녹화할 단어 (record_session.py --types other). 챌린지 단어와 입 모양이 비슷한 단어 위주
 # 예전 숫자 녹화(digit_*)도 학습 때 "그 외"로 함께 쓴다 (configs/lipreading.yaml train.digits_as_other)
 distractors: [자전거, 도시락, 지우개, 연극, 눈썹, 피자, 무궁화, 우유, 바나나, 두더지]
+
+# 챌린지 단어로 잘못 통과되는 "그 외" 단어: 녹화 때 더 많이 찍는다 (record_session.py --hard-reps). distractors 안의 단어만
+# 팀 3명 평가(영상+음성 모델)에서 통과된 것: 우유->두부, 눈썹->눈사람, 자전거->지하철/자동차, 연극->연필, 지우개->무지개
+hard_distractors: [우유, 눈썹, 자전거, 연극, 지우개]
