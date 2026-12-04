@@ -172,7 +172,8 @@ def test_predict_passes_audio_clips_to_classifier():
     u = Utterance(np.zeros((150, 96, 96), np.uint8), np.zeros((150, 40, 2), np.float32), np.ones(150, bool),
                   "challenge", "371", "S001")
     predict(u, challenge(), 1.0, classifier=fake, audio=tone(6.0))
-    assert seen["n_audio"] == [round(35 / 25 * SAMPLE_RATE)] * 3
+    n = load_config("lipreading")["clip_frames"]
+    assert seen["n_audio"] == [round(n / 25 * SAMPLE_RATE)] * 3
     predict(u, challenge(), 1.0, classifier=fake)
     assert seen["n_audio"] is None
 

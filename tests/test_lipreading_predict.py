@@ -62,6 +62,15 @@ def test_word_windows_last_has_tail():
     assert w == [(1.4, 1.0), (2.4, 1.0), (3.4, 1.5)]
 
 
+def test_predict_delay_prefers_predict_section():
+    # 인증 때 지연은 predict.delay_sec, 없으면 학습 클립과 같은 최상위 delay_sec
+    from src.lipreading.predict import predict_delay
+
+    assert predict_delay({"delay_sec": -0.05, "predict": {"delay_sec": 0.2}}) == 0.2
+    assert predict_delay({"delay_sec": -0.05, "predict": {}}) == -0.05
+    assert predict_delay({"delay_sec": -0.05}) == -0.05
+
+
 def test_word_clips_center_on_window():
     utt = make_utt(np.zeros(150))
     clips = word_clips(utt, [(1.0, 1.0)], 29)          # 중앙 1.5초 = 37.5 프레임

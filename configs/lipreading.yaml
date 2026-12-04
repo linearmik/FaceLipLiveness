@@ -3,8 +3,10 @@ model: olkavs_bigru            # OLKAVS 시각 프런트엔드(3D Conv + ResNet)
 num_classes: 9                 # 단어 8 + "그 외" 1 (마지막 번호). challenge_vocab.yaml 의 단어 수 + 1 과 같아야 한다
 crop_size: 88                  # 96 ROI 에서 자르는 크기. 학습: 랜덤 크롭, 평가/인증: 중앙 크롭
 input_size: 96                 # 크롭 후 프런트엔드 입력 크기로 리사이즈 (probe_frontend.py 결과로 96 / 224 중 선택)
-clip_frames: 35                # 25 fps 기준 1.4초 (2~3음절 단어, 단어 표시 1.5초). 임시값, 웹캠 측정으로 조정
-delay_sec: 0.2                 # 단어 표시 후 이만큼 뒤부터 그 단어 구간 (숫자 때 웹캠 측정: 입 열림 최대가 표시 후 0.4~0.55초). 학습 클립과 인증 구간 공통
+clip_frames: 40                # 25 fps 기준 1.6초. 클립 = 표시 후 (delay_sec + slot/2) 를 중심으로 이만큼 -> 지금 값이면 표시 후 -0.1 ~ 1.5초
+delay_sec: -0.05               # 학습 클립의 반응 지연. 단어 단독 녹화는 발화 시작이 표시 후 0.08~0.48초(팀 3명 화자별 중앙값, 음성 기준)로 빨라서
+                               # 0.2/35 (표시 후 0.25~1.65초) 는 첫 부분을 놓친다. 챌린지 통과(화자 제외, 시드 3개 평균): 0.2/35 40% -> -0.05/40 47%
+                               # 인증 때 지연은 predict.delay_sec (챌린지에서는 표시 후 0.5~1.0초에 말해 더 늦게 자르는 편이 낫다)
 seed: 42
 backend:
   hidden: 256                  # BiGRU 은닉 크기 (양방향이라 출력은 2배)
@@ -45,7 +47,9 @@ predict:                       # 인증 시 립리딩 (src/lipreading/predict.py
     - models/lipreading/lipreading_word_olkavs_av.pt   # 영상+음성 (audio.enabled 로 학습)
     - models/lipreading/lipreading_word_olkavs.pt      # 영상만
   # 클래스 수가 num_classes 와 다른 체크포인트(예전 숫자 모델 lipreading_olkavs*.pt)는 쓰지 않는다
-  use_model: true             # 반응 지연은 최상위 delay_sec (학습 클립과 공통)
+  use_model: true
+  delay_sec: 0.2               # 인증 때 반응 지연 (없으면 최상위 delay_sec). 학습은 -0.05 그대로, 인증만 바꿔 같은 모델로 비교한
+                               # 챌린지 통과(화자 제외, 시드 3개 평균): -0.05 47%, 0.1 57%, 0.2 61%, 0.3 58%, 0.4 51%
   tail_sec: 0.5                # 마지막 단어 구간에 더하는 꼬리
 mar:                           # 폴백 규칙 (src/lipreading/mar.py), 임시값: scripts/eval_mar.py 로 조정
   smooth: 3                    # 이동평균 프레임 수

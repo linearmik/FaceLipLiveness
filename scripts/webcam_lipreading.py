@@ -101,7 +101,7 @@ def analyse(utt, challenge: Challenge, t0: float, audio=None) -> tuple[object, l
     predict_mod = importlib.import_module("src.lipreading.predict")
     cfg = load_config("lipreading")
     res = predict_mod.predict(utt, challenge, t0, audio=audio)
-    windows = predict_mod.word_windows(challenge, t0, cfg.get("delay_sec", 0.4),
+    windows = predict_mod.word_windows(challenge, t0, predict_mod.predict_delay(cfg),
                                        cfg.get("predict", {}).get("tail_sec", 0.5))
     segs = check_segments(mar_series(utt.lip_lm, utt.valid), predict_mod.window_spans(windows, utt.fps), cfg.get("mar"),
                           [syllables(WORDS[w]) for w in challenge.words])
@@ -117,7 +117,7 @@ def analyse(utt, challenge: Challenge, t0: float, audio=None) -> tuple[object, l
                      f"p={res.probs[i, word]:.2f} (최고 {name(top)}:{res.probs[i, top]:.2f}) | "
                      f"MAR 변화 {seg.range:.2f}, 열림 {seg.peaks}회 [표시 후 {when}] {'O' if seg.passed else 'X'}"
                      + ("" if voiced is None else f" | 목소리 {'O' if voiced[i] else 'X'}"))
-    # 단어 구간 밖의 열림 (반응 지연 확인용): 너무 이르거나 늦으면 delay_sec 조정
+    # 단어 구간 밖의 열림 (반응 지연 확인용): 너무 이르거나 늦으면 predict.delay_sec 조정
     inside = {p for s in segs for p in s.peak_frames}
     outside = [p for p in mouth_openings(mar_series(utt.lip_lm, utt.valid), cfg.get("mar")) if p not in inside]
     if outside:

@@ -27,6 +27,11 @@ OTHER = len(WORDS)               # "그 외" 클래스 번호
 Classifier = Callable[[list[np.ndarray], "list[np.ndarray] | None"], np.ndarray]
 
 
+def predict_delay(cfg: dict) -> float:
+    # 인증 때 반응 지연: predict.delay_sec, 없으면 학습 클립과 같은 최상위 delay_sec
+    return float((cfg.get("predict") or {}).get("delay_sec", cfg.get("delay_sec", 0.4)))
+
+
 def word_windows(challenge: Challenge, t0: float, delay_sec: float, tail_sec: float) -> list[tuple[float, float]]:
     # 단어별 발화 구간 (시작초, 길이). 마지막 단어는 다음 표시가 없으므로 꼬리를 더 준다
     n = len(challenge.words)
@@ -140,7 +145,7 @@ def predict(utt: Utterance, challenge: Challenge, t0: float, classifier: Classif
     cfg = load_config("lipreading")
     pc = cfg.get("predict", {})
     thr = load_thresholds().challenge_thr
-    windows = word_windows(challenge, t0, cfg.get("delay_sec", 0.4), pc.get("tail_sec", 0.5))
+    windows = word_windows(challenge, t0, predict_delay(cfg), pc.get("tail_sec", 0.5))
     if classifier is None and pc.get("use_model", True):
         for ckpt in checkpoint_candidates(pc):
             classifier = _default_classifier(ckpt)
@@ -148,6 +153,8 @@ def predict(utt: Utterance, challenge: Challenge, t0: float, classifier: Classif
                 break
     if classifier is None:
         return mar_predict(utt, challenge.words, windows, thr, cfg.get("mar"), audio)
+    # 마지막 단어 클립은 꼬리 포함 구간의 중앙이라 다른 단어보다 tail_sec/2 늦게 잘린다. 일부러 그대로 둔다:
+    # 팀 3명 챌린지 30개(화자 제외 평가, 시드 3개)에서 꼬리 없이 자르면 마지막 단어 정확도 67~73% -> 57~63% 로 떨어졌다
     clips = word_clips(utt, windows, cfg["clip_frames"])
     audio_clips = word_audio(audio, utt, windows, cfg["clip_frames"]) if audio is not None else None
     probs = classifier(clips, audio_clips)
