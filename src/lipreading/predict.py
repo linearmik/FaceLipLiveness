@@ -116,8 +116,17 @@ def _default_classifier(checkpoint: str) -> Classifier | None:
     model, mcfg = load_checkpoint(path, device)
     if mcfg.get("num_classes") != NUM_CLASSES:
         return None
+    return make_classifier(model, mcfg, device)
+
+
+def make_classifier(model, mcfg: dict, device: str) -> Classifier:
+    # 학습된 모델 -> predict 가 쓰는 분류 함수 (재학습 평가 retrain.py 도 같은 경로로 채점한다)
+    import torch
 
     from src.lipreading.audio import to_audio_tensor
+    from src.lipreading.dataset import make_input
+
+    model.eval()
 
     @torch.no_grad()
     def classify(clips: list[np.ndarray], audio_clips: list[np.ndarray] | None = None) -> np.ndarray:
