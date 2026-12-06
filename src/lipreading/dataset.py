@@ -108,7 +108,7 @@ class WordClipDataset(Dataset):
         # (영상 (3, T, S, S), 음성 (1, N), 음성 있음, 클래스). 음성이 없으면 0 텐서와 False
         s = self.samples[i]
         n = self.cfg["clip_frames"]
-        # 인증(predict)과 같게 표시 구간 중앙에서 반응 지연만큼 뒤를 중심으로 자른다
+        # 표시 구간 중앙에서 반응 지연(최상위 delay_sec)만큼 뒤를 중심으로 자른다. 인증은 predict.delay_sec 를 따로 쓴다
         shift = int(round(self.cfg.get("delay_sec", 0.0) * s.utt.fps))
         if self.train:
             j = self.cfg.get("augment", {}).get("time_jitter", 0)

@@ -16,7 +16,7 @@ import torch
 from torch import nn
 
 AUDIO_PREFIX = "encoder.audio_model.front."
-SAMPLE_RATE = 14400          # OLKAVS 오디오 모델 입력 (configs/inference.yaml audio_sample_rate)
+SAMPLE_RATE = 14400          # OLKAVS 오디오 모델 입력 (OLKAVS 저장소 configs/inference.yaml 의 audio_sample_rate)
 FRAMES_PER_SEC = 30          # 14400 / 480 (conv1 stride 3 x 2 x 2 x 2 x avg_pool 20)
 
 

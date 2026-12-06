@@ -8,7 +8,7 @@ import torch
 
 from src.common.types import Utterance
 
-CLIP_FRAMES = 35  # 25 fps 기준 1.4초, configs/lipreading.yaml 의 clip_frames 기본값
+CLIP_FRAMES = 35  # n_frames 를 주지 않을 때의 기본값. 학습/인증은 configs/lipreading.yaml 의 clip_frames 를 넘긴다
 
 
 def extract_clip(utt: Utterance, n_frames: int = CLIP_FRAMES, shift: int = 0) -> np.ndarray:

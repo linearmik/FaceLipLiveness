@@ -2,7 +2,7 @@
 # 입력: 영상 (B, 3, T, S, S) float (inputs.to_olkavs_tensor), 음성 (B, 1, N) 14.4 kHz (audio.to_audio_tensor, 선택)
 # 출력: (B, num_classes) logits (단어 8 + "그 외"). 설정은 configs/lipreading.yaml (audio.enabled 로 음성 사용 여부)
 #
-# 음성이 없을 때(통합 인증이 음성을 넘기지 않음, 음성 없는 기존 녹화)도 동작해야 하므로
+# 음성이 없을 때(마이크 없이 인증, 음성 없는 기존 녹화)도 동작해야 하므로
 # 음성 특징 자리를 0 으로 채운다. 학습 때 음성을 일부러 지우는 modality dropout 으로 이 상황을 미리 익힌다.
 from __future__ import annotations
 

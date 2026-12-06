@@ -90,6 +90,7 @@ def _report(samples: list[WordSample], probs: np.ndarray, cfg: dict) -> dict:
     other = cfg["num_classes"] - 1
     words = y != other
     # 챌린지에서 함께 내지 않을 쌍 후보는 단어끼리만 (마지막 행/열 "그 외" 제외)
+    # 주의: 잘라낸 행렬의 행 합을 샘플 수로 쓰므로 "그 외"로 예측된 샘플이 분모에서 빠져 혼동률이 실제보다 높게 나온다
     return {"n": int(len(y)), "acc": accuracy(y, pred),
             "word_acc": accuracy(y[words], pred[words]),
             # 다른 말을 했을 때 챌린지 단어로 잘못 받아들인 비율 / 챌린지 단어를 "그 외"로 놓친 비율

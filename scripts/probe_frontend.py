@@ -47,7 +47,7 @@ def main() -> None:
         if not utt.is_usable(args.min_valid):
             skipped += 1
             continue
-        clips.append(extract_clip(utt, cfg["clip_frames"], int(round(cfg.get("delay_sec", 0.0) * utt.fps))))  # 학습/인증과 같은 위치
+        clips.append(extract_clip(utt, cfg["clip_frames"], int(round(cfg.get("delay_sec", 0.0) * utt.fps))))  # 학습 클립과 같은 위치
         labels.append(record_label(r, n_words, other_digits))
         speakers.append(r.speaker_id)
         repeats.append(r.repeat)

@@ -1,9 +1,10 @@
 # ④ 립리딩 추론 진입점 (docs/interface.md 6장)
-# 단어 i 는 t0 + i*slot_sec 에 표시되므로, 반응 지연(delay_sec) 뒤 slot_sec 구간의 중앙에서 clip_frames 장을 잘라 분류한다
+# 단어 i 는 t0 + i*slot_sec 에 표시되므로, 반응 지연(predict.delay_sec) 뒤 slot_sec 구간의 중앙에서 clip_frames 장을 잘라 분류한다
 # 클래스: 챌린지 단어 8개(configs/challenge_vocab.yaml 번호) + 마지막 "그 외". 다른 말을 하면 "그 외" 확률이 올라간다
 # 학습 체크포인트가 있으면 모델로 단어 확률을 내고, 없으면 MAR 규칙 판정(mar.py)으로 대신한다
 # 음성(audio, 선택): 영상 0초에 맞춘 AudioTrack. 주면 영상+음성 모델은 같은 시각의 음성을 함께 쓰고,
-#   MAR 폴백은 단어 구간마다 목소리가 있는지도 본다. 안 주면(통합 인증 현재 상태) 영상만으로 판정한다
+#   MAR 폴백은 단어 구간마다 목소리가 있는지도 본다. 안 주면(마이크 없이 인증할 때) 영상만으로 판정한다
+#   통합 인증(src/auth/pipeline.py)은 녹음이 있으면 align_to_video 로 영상 0초에 맞춰 넘긴다 (학습의 shift_to_video 와 같은 방식)
 from __future__ import annotations
 
 import dataclasses

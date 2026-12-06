@@ -1,5 +1,5 @@
 # ④ 보고서용 그림: 단어 발화의 입술 ROI 클립 몽타주, 립리딩 모델 구조도
-# 몽타주는 학습/인증과 똑같이 자른 clip_frames 장(clip_indices + delay_sec)을 보여 주고, 아래에 입 벌림(MAR) 곡선을 붙인다
+# 몽타주는 학습과 똑같이 자른 clip_frames 장(clip_indices + 최상위 delay_sec)을 보여 주고, 아래에 입 벌림(MAR) 곡선을 붙인다
 # 구조도의 출력 크기·파라미터 수는 실제 모델에 입력을 흘려 측정한 값이다
 from __future__ import annotations
 
