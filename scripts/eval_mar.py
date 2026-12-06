@@ -19,6 +19,7 @@ from src.challenge.viseme import syllables  # noqa: E402
 from src.common.config import load_config  # noqa: E402
 from src.data import build_index  # noqa: E402
 from src.lipreading.mar import DEFAULT_MAR, check_segments, mar_series  # noqa: E402
+from src.lipreading.predict import predict_delay  # noqa: E402
 
 
 def segments(utt, delay: float) -> tuple[list[tuple[int, int]], list[int]]:
@@ -39,7 +40,8 @@ def main() -> None:
     cfg = load_config("lipreading")
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=str(ROOT / "data/processed"))
-    ap.add_argument("--delay", type=float, default=cfg.get("delay_sec", 0.4))
+    ap.add_argument("--delay", type=float, default=predict_delay(cfg),
+                    help="표시 후 반응 지연(초). 기본값은 인증 때 MAR 폴백과 같은 predict.delay_sec")
     ap.add_argument("--jitter", type=float, default=0.005, help="정지 영상에 더할 랜드마크 떨림 (정규화 좌표)")
     ap.add_argument("--out", default=str(ROOT / "results/lipreading_word/eval_mar.json"))
     args = ap.parse_args()
