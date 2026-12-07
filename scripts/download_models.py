@@ -31,6 +31,19 @@ def download_buffalo_l() -> None:
     print(f"[ok]   {dst}")
 
 
+def download_voice_models() -> None:
+    # 목소리 개인화(ECAPA)와 입-소리 동기(SyncNet). 없으면 처음 쓸 때 받지만, 데모 전에 미리 받아 두기
+    import sys
+    sys.path.insert(0, str(MODELS_DIR.parent))
+    from src.voice.embed import EcapaEmbedder, _model
+    from src.voice.syncnet import DEFAULT_WEIGHTS, download_weights
+    e = EcapaEmbedder()
+    print("[down] ECAPA-TDNN (SpeechBrain)")
+    _model(e.source, e.savedir, e.device)
+    print(f"[ok]   {e.savedir}")
+    print(f"[ok]   {download_weights(DEFAULT_WEIGHTS)}")
+
+
 def main() -> None:
     MODELS_DIR.mkdir(exist_ok=True)
     for name, url in MODELS.items():
@@ -43,6 +56,7 @@ def main() -> None:
         print(f"[ok]   {dst} ({dst.stat().st_size / 1e6:.1f} MB)")
 
     download_buffalo_l()
+    download_voice_models()
 
 
 if __name__ == "__main__":

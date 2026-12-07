@@ -1,6 +1,7 @@
 # SyncNet 입-소리 동기 (Chung & Zisserman 2016). 구조는 joonson/syncnet_python (MIT), 가중치는 VGG 배포 (연구용, CC BY)
 from __future__ import annotations
 
+import shutil
 import urllib.request
 from functools import lru_cache
 from pathlib import Path
@@ -75,23 +76,43 @@ def best_device() -> str:
     return "cpu"
 
 
+MIRROR_REPO = "saracen9/syncnet-v2"  # Hugging Face 의 원본 그대로 사본 (VGG 사이트가 자주 끊김)
+EXPECTED_MB = (50, 56)               # 파라미터 1,363만 개 x 4바이트 = 약 52MB
+
+
+def _fetch(url: str, tmp: Path) -> None:
+    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+
+
+def _from_mirror(tmp: Path) -> None:
+    from huggingface_hub import hf_hub_download, list_repo_files
+    name = next(f for f in list_repo_files(MIRROR_REPO) if f.endswith((".model", ".pt", ".pth")))
+    shutil.copy(hf_hub_download(MIRROR_REPO, filename=name), tmp)
+
+
 def download_weights(path: str | Path = DEFAULT_WEIGHTS) -> Path:
-    # 끊기면 깨진 파일이 남지 않게 .part 로 받고 크기 확인 후 이름 변경
+    # VGG 원본 -> 실패하면 Hugging Face 사본. .part 로 받고 크기 확인 후 이름 변경 (깨진 파일이 남지 않게)
     path = Path(path)
     if path.exists():
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part")
-    print(f"SyncNet 가중치 내려받는 중: {WEIGHTS_URL}")
-    with urllib.request.urlopen(WEIGHTS_URL) as r, open(tmp, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-    if total and tmp.stat().st_size != total:
+    errors = []
+    for name, get in (("VGG", lambda: _fetch(WEIGHTS_URL, tmp)), ("Hugging Face 사본", lambda: _from_mirror(tmp))):
+        print(f"SyncNet 가중치 내려받는 중: {name}")
+        try:
+            get()
+            mb = tmp.stat().st_size / 1e6
+            if EXPECTED_MB[0] <= mb <= EXPECTED_MB[1]:
+                tmp.replace(path)
+                return path
+            errors.append(f"{name}: 크기 {mb:.1f}MB")
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{name}: {e}")
         tmp.unlink(missing_ok=True)
-        raise IOError(f"SyncNet 가중치를 끝까지 받지 못했습니다 ({tmp.stat().st_size if tmp.exists() else 0}/{total} bytes). 다시 실행하세요.")
-    tmp.replace(path)
-    return path
+    raise IOError("SyncNet 가중치를 받지 못했습니다 (" + "; ".join(errors) + "). 다른 컴퓨터의 models/syncnet_v2.model 을 복사해도 됩니다.")
 
 
 @lru_cache(maxsize=2)
