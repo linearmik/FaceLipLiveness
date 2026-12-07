@@ -48,7 +48,7 @@ flowchart LR
 | ③ 챌린지 | `src/challenge/` | 이현진 | ✅ 완료 | 단어 8개 중 랜덤 3개, 1회용 uuid, 15초 만료, 같은 단어 연속 금지, 혼동 쌍 분리. 단어는 입 모양(비즘) 거리로 선정 |
 | ④ 립리딩 | `src/lipreading/` | 이현진 | 🟡 구현, 학습 중 | OLKAVS 시각(3D-CNN + ResNet-18) + 음성 프런트엔드 + BiGRU, 단어 8개 + "그 외" 분류기. 학습 모델이 없으면 입 벌림(MAR) 규칙으로 대신 판정 |
 | ⑤ 목소리 개인화 + 입-소리 동기 | `src/voice/`<br/>`src/personalization/` | 김선형 | ✅ 완료 | 목소리: ECAPA-TDNN(VoxCeleb) 화자 임베딩 코사인 유사도, 말한 내용과 무관. 팀 3명 같은 날 EER 0%, 처음 보는 날(다른 방) 0.2%<br/>입-소리 동기: SyncNet으로 보이는 입과 들리는 소리가 맞는지 확인 (더빙 공격 대응). 챌린지 영상 구별률 97%, 임계값 1.9<br/>입술 개인화(1차 시도): DTW, 샴 네트워크. 같은 날 EER 3.9%, 다른 날 약 20%로 떨어져 목소리로 교체 (설정으로 다시 켤 수 있음) |
-| ⑥ 점수 융합 | `src/fusion/` | 황유림 | ⏳ 예정 | 판정 순서와 거부 사유 코드, 가중 결합 점수, SQLite 감사로그. 통합 흐름 초안은 `src/auth/` |
+| ⑥ 점수 융합 | `src/fusion/` | 황유림 | ✅ 구현 | 모든 항목이 게이트(하나라도 기준 미달이면 거부), 거부 사유 코드와 화면 문구, 가중 결합 점수(참고값), SQLite 감사로그. 실시간 OpenCV 데모(`scripts/realtime_auth.py`)로 전체 모델 통합 |
 
 공통 자료형(`FrameResult`, `Utterance`, `FaceScore`, `Challenge`, `LipReadResult`, `PersonalScore`, `Decision`)은 `src/common/types.py` 한 파일에 정의되어 있고, 모든 모듈이 이 파일만 import 합니다. 모듈별 입력, 출력 규격은 **[docs/interface.md](docs/interface.md)** 에 있습니다.
 
@@ -74,7 +74,8 @@ src/
 ├── lipreading/          ④ 립리딩     model / frontend / audio / dataset / train / predict / mar / evaluate
 ├── voice/               ⑤ 목소리 개인화 + 입-소리 동기  audio / embed / personalizer / sync / syncnet
 ├── personalization/     ⑤ 입술 개인화(1차 시도)  dtw / siamese / ensemble / train / evaluate_digits
-└── auth/                통합 인증 흐름  pipeline / segment / decide(임시) / audit
+├── fusion/              ⑥ 점수 융합  decide(판정 순서, 거부 사유) / audit(감사로그)
+└── auth/                통합 인증 흐름  pipeline / segment
 scripts/                 실행 진입점 (로직 없이 src 함수 호출)
 notebooks/               Colab GPU 립리딩 학습 노트북
 tests/                   pytest 단위 테스트
@@ -169,6 +170,14 @@ GPU 학습은 [notebooks/train_lipreading_colab.ipynb](notebooks/train_lipreadin
 | `python scripts/enroll_user.py --user S001 --sessions <날짜_세션들>` | 얼굴 + 목소리 등록 (여러 세션을 주면 여러 날 등록) |
 | `python scripts/authenticate.py --user S001 --webcam` | 웹캠 인증 데모 (`--video <챌린지 영상>`으로 녹화 영상도 가능) |
 
+### ⑥ 점수 융합, 실시간 데모
+
+| 명령 | 설명 |
+|---|---|
+| `python scripts/realtime_auth.py --user S001` | 실시간 인증 데모 (OpenCV 창). 스페이스로 시작, q로 종료. 1초 얼굴 확인 → 단어 3개 챌린지 → 결과 화면에 항목별 점수, 거부 사유, 단어별 립리딩 결과 표시 |
+| `python scripts/realtime_auth.py --user S001 --actual S002 --no-update` | 평가용 시도. `--actual`에 실제 시도한 사람을 적어 감사로그에 남김 (타인 시도는 `--no-update`로 템플릿 갱신 끔) |
+| `python scripts/eval_realtime.py --since 2026-12-07` | 감사로그로 본인 거부율(FRR) / 타인 통과율(FAR), 항목별 점수 분포, 거부 사유, 단어별 립리딩 정답률, 사람별 결과 |
+
 ### ⑤ 입술 개인화 (1차 시도)
 
 | 명령 | 설명 |
@@ -195,7 +204,31 @@ GPU 학습은 [notebooks/train_lipreading_colab.ipynb](notebooks/train_lipreadin
 | `fusion_weights` | 얼굴 0.5, 챌린지 0.3, 개인화 0.2 | 융합 점수 가중치 (목소리 개인화 결과를 보고 다시 조정 예정) |
 | `valid_ratio_min` | 0.8 | 얼굴이 잡힌 프레임 비율 하한 |
 
-거부 사유 코드: `FACE_TRACKING_LOST`, `FACE_MISMATCH`, `FACE_SWITCHED`, `CHALLENGE_EXPIRED`, `CHALLENGE_REUSED`, `CHALLENGE_MISMATCH`, `PERSONAL_MISMATCH`, `AV_SYNC_FAIL`
+거부 사유 코드 (판정 순서): `FACE_TRACKING_LOST`, `FACE_MISMATCH`, `FACE_SWITCHED`, `CHALLENGE_NOT_FOUND`, `CHALLENGE_EXPIRED`, `CHALLENGE_REUSED`, `CHALLENGE_MISMATCH`, `AV_SYNC_FAIL`, `PERSONAL_MISMATCH`
+
+모든 항목이 게이트라서 하나라도 기준에 못 미치면 거부합니다. `fused_score`(얼굴, 챌린지, 목소리 가중합)는 감사로그와 결과 화면에 남기는 참고값이고, 입-소리 동기는 0~1 범위가 아니라서 가중합에서 뺍니다.
+
+### 실시간 데모 실측 (잠정)
+
+> 2026-12-07, 노트북 웹캠 + 내장 마이크, CPU. 본인 1명(S003), 타인 공격 2종. 시도 수가 적은 데모 수준 결과라 최종 수치가 아니며, 임계값은 위 표 그대로 두고 측정했습니다.
+
+| 구분 | 시도 | 결과 |
+|---|---|---|
+| 본인 | 13 | 10회 통과 (본인 거부 3회: 입-소리 동기 2, 립리딩 1) |
+| 타인: 다른 사람 얼굴 | 6 | 6회 모두 1초 얼굴 확인에서 거부 |
+| 타인: 본인 사진 + 다른 사람 목소리 | 6 | 6회 모두 거부 (5회는 목소리와 입-소리 동기에서 함께 거부, 1회는 얼굴 바뀜 감지) |
+
+| 항목 | 기준 | 본인 | 타인 |
+|---|---|---|---|
+| 얼굴 | 0.40 | 0.871 ~ 0.933 | 다른 얼굴 0.17 ~ 0.27, 사진 0.86 ~ 0.87 (사진은 얼굴만으로 못 막음) |
+| 챌린지(립리딩) | 0.50 | 0.394 ~ 0.938, 단어 정답 35/39 | 0.21 ~ 0.64 |
+| 목소리 | 0.82 | 0.831 ~ 0.908 | 0.668 ~ 0.725 |
+| 입-소리 동기 | 1.90 | 0.91 ~ 3.78 (13회 중 11회 2.06 이상) | 0.10 ~ 0.61 |
+
+- 사진 공격은 얼굴 단계를 통과하지만 목소리와 입-소리 동기가 막습니다.
+- 립리딩 모델은 소리도 함께 보므로 다른 사람이 단어를 맞게 말하면 사진이어도 단어를 맞힐 수 있습니다(1회). 입과 소리가 맞는지는 입-소리 동기가 맡습니다.
+- 본인 립리딩에서 틀린 단어는 모두 "그 외"로 나왔고, 그중 "눈사람"이 3번이었습니다.
+- 목소리는 등록 보강(단어당 3개 → 8개) 뒤 본인 거부가 3/11에서 0/13으로 줄었지만, 본인 최저점(0.831)과 기준(0.82)의 차이가 작습니다.
 
 ---
 

@@ -58,7 +58,9 @@ def decide(face: FaceScore | None, lip: LipReadResult | None, personal: Personal
     reasons.sort(key=lambda r: REASON_ORDER.index(r) if r in REASON_ORDER else len(REASON_ORDER))
 
     scores = {"face": face.similarity if face else None, "face_min": face.min_similarity if face else None,
-              "challenge": lip.challenge_score if lip else None, "personal": personal.score if personal else None,
+              "challenge": lip.challenge_score if lip else None,
+              "challenge_pred": list(lip.pred_words) if lip else None, "challenge_method": lip.method if lip else None,
+              "personal": personal.score if personal else None,
               "personal_method": personal.method if personal else None, "sync": sync,
               "skipped": [] if lip else ["lipreading"]}
     return Decision(accepted=not reasons, reasons=reasons, scores=scores,
