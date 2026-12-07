@@ -144,7 +144,8 @@ class Authenticator:
     def authenticate(self, user_id: str, utt: Utterance, frames: list[FrameResult], challenge: Challenge,
                      onsets: list[float], durations: list[float], challenge_error: str | None = None,
                      update: bool = True, audio: np.ndarray | None = None, sr: int = 16000,
-                     audio_offset: float = 0.0) -> tuple[Decision, bool]:
+                     audio_offset: float = 0.0, actual_user: str | None = None) -> tuple[Decision, bool]:
+        # actual_user: 실시간 평가에서 실제로 카메라 앞에 있던 사람 (감사로그에만 남김)
         from src import face
         faces = face_samples(frames, self.face_cfg, utt.fps)
         face_score = face.verify(user_id, faces) if faces else None
@@ -172,6 +173,9 @@ class Authenticator:
                    sync if self.is_voice else None, require_sync=self.is_voice)
         if per:
             d.scores["personal_per_digit"] = per
-        updated = update and personal is not None and self._maybe_update(user_id, d, samples, keys)
-        log_decision(self.audit_path, user_id, challenge.challenge_id, d, updated)
+        if lip is not None:  # 단어별 원인 분석용 (감사로그): 챌린지 단어와 그 단어의 확률
+            d.scores["challenge_words"] = list(challenge.words)
+            d.scores["challenge_word_probs"] = [float(lip.probs[i, w]) for i, w in enumerate(challenge.words)]
+        updated =update and personal is not None and self._maybe_update(user_id, d, samples, keys)
+        log_decision(self.audit_path, user_id, challenge.challenge_id, d, updated, actual_user=actual_user)
         return d, updated

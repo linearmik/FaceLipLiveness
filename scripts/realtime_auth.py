@@ -1,6 +1,7 @@
 # 실시간 인증 데모 (OpenCV 창): 모델 미리 불러오기 -> 얼굴 확인 -> 단어 챌린지 -> 판정
 # 프레임은 들어오는 즉시 전처리하고(영상 저장 없음), 점수는 마지막 결과 화면에만 보여 준다
 # 사용: python scripts/realtime_auth.py --user S001          (먼저 scripts/enroll_user.py 로 등록)
+#       평가: --actual <실제 카메라 앞 사람> --no-update 로 시도를 모은 뒤 scripts/eval_realtime.py
 # 키: space 시작/다시, q 종료
 from __future__ import annotations
 
@@ -166,7 +167,7 @@ def run_once(args, cap, scr: Screen, live: LiveFrames, auth: Authenticator, stor
     if reasons:
         scores = {"face": fs.similarity if fs else None, "face_min": fs.min_similarity if fs else None}
         d = Decision(False, reasons, scores, fused_score(scores, thr.fusion_weights))
-        log_decision(auth.audit_path, args.user, "-", d)
+        log_decision(auth.audit_path, args.user, "-", d, actual_user=args.actual)
         return d, None, {"카메라": f"{fps:.0f}fps"}, last
 
     # 2) 단어 챌린지: 단어를 하나씩 보여 주며 녹화 (프레임은 바로 전처리, 소리는 마이크)
@@ -197,7 +198,7 @@ def run_once(args, cap, scr: Screen, live: LiveFrames, auth: Authenticator, stor
     has_audio = audio is not None and len(audio) > 0
     d, updated = auth.authenticate(args.user, utt, res25, consumed or ch, onsets, meta["prompt_durations_sec"], err,
                                    update=not args.no_update, audio=audio if has_audio else None, sr=SR,
-                                   audio_offset=offset)
+                                   audio_offset=offset, actual_user=args.actual)
     info = {"판정": f"{time.perf_counter() - t_proc:.1f}초", "카메라": f"{fps:.0f}fps"}
     if updated:
         info["템플릿"] = "갱신함"
@@ -212,7 +213,9 @@ def main() -> None:
     ap.add_argument("--cam", type=int, default=0)
     ap.add_argument("--mic", default=None, help="마이크 장치 번호나 이름")
     ap.add_argument("--no-audio", action="store_true", help="마이크 없이 (목소리, 입-소리 동기는 거부로 나옴)")
-    ap.add_argument("--no-update", action="store_true", help="템플릿 갱신 안 함")
+    ap.add_argument("--no-update", action="store_true", help="템플릿 갱신 안 함 (평가할 때)")
+    ap.add_argument("--actual", default=None,
+                    help="평가용: 실제로 카메라 앞에 있는 사람 ID (--user 와 같으면 본인, 다르면 타인 시도로 기록)")
     ap.add_argument("--face-sec", type=float, default=1.0, help="얼굴 확인 시간")
     ap.add_argument("--challenge-len", type=int, default=3)
     ap.add_argument("--slot-sec", type=float, default=1.5, help="단어 하나당 표시 시간 (녹화 도구와 같게)")
