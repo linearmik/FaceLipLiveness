@@ -1,12 +1,15 @@
 # 실시간 인증 데모 (OpenCV 창): 모델 미리 불러오기 -> 얼굴 확인 -> 단어 챌린지 -> 판정
-# 프레임은 들어오는 즉시 전처리하고(영상 저장 없음), 점수는 마지막 결과 화면에만 보여 준다
+# 카메라 읽기는 녹화 도구처럼 가볍게(읽은 시각 기록 + 화면), 전처리는 작업 스레드에서 동시에 (영상 저장 없음)
+# 점수는 마지막 결과 화면에만 보여 준다
 # 사용: python scripts/realtime_auth.py --user S001          (먼저 scripts/enroll_user.py 로 등록)
 #       평가: --actual <실제 카메라 앞 사람> --no-update 로 시도를 모은 뒤 scripts/eval_realtime.py
 # 키: space 시작/다시, q 종료
 from __future__ import annotations
 
 import argparse
+import queue
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -39,12 +42,42 @@ class LiveFrames:
         self.lmk = FaceLandmarker(LANDMARKER, video_mode=True)
         self.sync_crops, self.t0 = sync_crops, time.perf_counter()
 
-    def __call__(self, frame: np.ndarray) -> FrameResult:
-        r = process_frame(frame, time.perf_counter() - self.t0, self.lmk)
+    def __call__(self, frame: np.ndarray, t: float | None = None) -> FrameResult:
+        # t: 카메라에서 읽은 시각 (time.perf_counter). 없으면 지금
+        r = process_frame(frame, (time.perf_counter() if t is None else t) - self.t0, self.lmk)
         if self.sync_crops and r.face_found:
             from src.voice.syncnet import face_crop
             r.sync_crop = face_crop(frame, r.bbox)
         return r
+
+
+class FrameWorker(threading.Thread):
+    # 전처리를 카메라 루프 밖에서: 루프가 느려지면 카메라에 쌓인 예전 프레임을 받아 읽은 시각과 실제 찍힌 시각이
+    # 어긋나고, 소리와 입이 맞지 않게 된다 (입-소리 동기, 소리에 기대는 립리딩이 떨어짐)
+    def __init__(self, live: LiveFrames):
+        super().__init__(daemon=True)
+        self.live, self.q = live, queue.Queue()
+        self.results: dict[int, FrameResult] = {}
+        self.latest: FrameResult | None = None
+
+    def run(self) -> None:
+        while (item := self.q.get()) is not None:
+            i, frame, t = item
+            self.results[i] = self.latest = self.live(frame, t)
+
+    def finish(self) -> list[FrameResult]:
+        self.q.put(None)
+        self.join()
+        return [self.results[i] for i in range(len(self.results))]
+
+
+def drain(cap, max_frames: int = 10) -> None:
+    # 카메라 버퍼에 쌓인 예전 프레임 버리기 (새 프레임을 기다리기 시작하면 다 비운 것)
+    for _ in range(max_frames):
+        t = time.perf_counter()
+        cap.grab()
+        if time.perf_counter() - t > 0.015:
+            break
 
 
 class Screen:
@@ -126,24 +159,35 @@ def wait_start(cap, scr: Screen, live: LiveFrames, user: str) -> bool:
             return True
 
 
-def capture(cap, scr: Screen, live: LiveFrames, sec: float, lines, schedule=None):
-    # sec 동안 프레임을 받아 바로 전처리. schedule: [(시작, 끝, 단어)] 이면 단어를 하나씩 보여 줌
-    results, ts, last = [], [], None
+def capture(cap, scr: Screen, live: LiveFrames, sec: float, lines, schedule=None, done=None, on_end=None):
+    # sec 동안 프레임을 받아 읽은 시각을 기록하고, 전처리는 작업 스레드로. schedule: [(시작, 끝, 단어)] 이면 단어를
+    # 하나씩 보여 줌. done: 다 찍은 뒤 전처리가 끝나길 기다리는 동안 보여 줄 문구, on_end: 다 찍은 즉시 (마이크 끄기)
+    # 반환 (결과, 시각, t0, 마지막 프레임, 남은 전처리를 기다린 초)
+    worker = FrameWorker(live)
+    worker.start()
+    ts, last = [], None
+    drain(cap)
     t0 = time.perf_counter()
     while True:
         f = read(cap)
-        now = time.perf_counter() - t0
+        t = time.perf_counter()
+        now = t - t0
         if now > sec:
             break
-        r = live(f)
-        results.append(r)
+        worker.q.put((len(ts), f, t))
         ts.append(now)
         last = f
         text = next((w for a, b, w in schedule if a <= now < b), "") if schedule else None
         shown = [(text, 110, WHITE)] if schedule else lines
-        if scr.show(f, shown, face=r, recording=schedule is not None) == ord("q"):
+        if scr.show(f, shown, face=worker.latest, recording=schedule is not None) == ord("q"):
             sys.exit(0)
-    return results, ts, t0, last
+    if on_end:
+        on_end()
+    if done:
+        scr.show(last, done, dim=0.4)
+    t_wait = time.perf_counter()
+    results = worker.finish()
+    return results, ts, t0, last, time.perf_counter() - t_wait
 
 
 def resample(results: list[FrameResult], ts: list[float]) -> tuple[list[FrameResult], float]:
@@ -158,7 +202,7 @@ def run_once(args, cap, scr: Screen, live: LiveFrames, auth: Authenticator, stor
     thr = auth.thr
 
     # 1) 얼굴 확인: 다른 얼굴이면 챌린지 없이 바로 거부
-    res, ts, _, last = capture(cap, scr, live, args.face_sec, [("얼굴 확인 중", 48, WHITE)])
+    res, ts, _, last, _ = capture(cap, scr, live, args.face_sec, [("얼굴 확인 중", 48, WHITE)])
     res25, fps = resample(res, ts)
     faces = face_samples(res25, auth.face_cfg)
     fs = face.verify(args.user, faces) if faces else None
@@ -178,14 +222,14 @@ def run_once(args, cap, scr: Screen, live: LiveFrames, auth: Authenticator, stor
         t += args.slot_sec
     if mic is not None:
         mic.start()
-    res, ts, t0, last = capture(cap, scr, live, t + args.tail_sec, None, schedule)
-    audio, offset = None, 0.0
+    snd: dict = {}
+    res, ts, t0, last, wait = capture(cap, scr, live, t + args.tail_sec, None, schedule, [("판정 중...", 48, WHITE)],
+                                      on_end=(lambda: snd.update(audio=mic.stop())) if mic is not None else None)
+    audio, offset = snd.get("audio"), 0.0
     if mic is not None:
-        audio = mic.stop()
         if mic.start_time is not None and ts:
             offset = mic.start_time - (t0 + ts[0])
     onsets = [a - ts[0] for a, _, _ in schedule]
-    scr.show(last, [("판정 중...", 48, WHITE)], dim=0.4)
 
     # 3) 판정: 얼굴 + 립리딩 + 목소리 + 입-소리 동기 -> ⑥ 융합 -> 감사로그
     t_proc = time.perf_counter()
@@ -199,7 +243,8 @@ def run_once(args, cap, scr: Screen, live: LiveFrames, auth: Authenticator, stor
     d, updated = auth.authenticate(args.user, utt, res25, consumed or ch, onsets, meta["prompt_durations_sec"], err,
                                    update=not args.no_update, audio=audio if has_audio else None, sr=SR,
                                    audio_offset=offset, actual_user=args.actual)
-    info = {"판정": f"{time.perf_counter() - t_proc:.1f}초", "카메라": f"{fps:.0f}fps"}
+    info = {"판정": f"{time.perf_counter() - t_proc + wait:.1f}초", "카메라": f"{fps:.0f}fps",
+            "전처리 대기": f"{wait:.1f}초"}
     if updated:
         info["템플릿"] = "갱신함"
     if not has_audio:
