@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from src.auth.audit import log_decision
-from src.auth.decide import decide
+from src.fusion import decide
 from src.auth.segment import split_challenge
 from src.challenge import (Challenge, ChallengeExpiredError, ChallengeNotFoundError, ChallengeReusedError,
                            ChallengeStore)

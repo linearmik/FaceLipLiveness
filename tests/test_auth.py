@@ -4,7 +4,7 @@ import types
 import numpy as np
 import pytest
 
-from src.auth.decide import decide
+from src.fusion import decide, face_gate, reason_text
 from src.auth.segment import split_challenge
 from src.common.config import load_thresholds
 from src.common.types import Challenge, FaceScore, FrameResult, PersonalScore, Utterance
@@ -38,6 +38,22 @@ def test_decide_rules():
     assert "PERSONAL_MISMATCH" in decide(good_face, None, PersonalScore("S001", 1, 0.1, False, "dtw"), thr).reasons
     assert decide(good_face, None, ok, thr, challenge_error="CHALLENGE_REUSED").reasons == ["CHALLENGE_REUSED"]
     assert "FACE_TRACKING_LOST" in decide(good_face, None, ok, thr, valid_ratio=0.5).reasons
+
+
+def test_fusion_gate_order_and_text():
+    thr = load_thresholds()
+    ok = PersonalScore("S001", 0.0, 0.99, True, "voice")
+    assert face_gate(FaceScore("S001", 0.9, 0.9, True), thr) == []
+    assert face_gate(None, thr, valid_ratio=0.0) == ["FACE_TRACKING_LOST", "FACE_MISMATCH"]
+    # 사유는 판정 순서대로
+    d = decide(FaceScore("S001", 0.1, 0.0, False), None, None, thr, challenge_error="CHALLENGE_REUSED",
+               sync=0.0, require_sync=True)
+    assert d.reasons == ["FACE_MISMATCH", "CHALLENGE_REUSED", "AV_SYNC_FAIL", "PERSONAL_MISMATCH"]
+    assert reason_text("FACE_MISMATCH") != "FACE_MISMATCH" and reason_text("UNKNOWN") == "UNKNOWN"
+    # 입-소리 동기는 융합 점수에 넣지 않는다
+    d1 = decide(FaceScore("S001", 0.9, 0.9, True), None, ok, thr, sync=5.0, require_sync=True)
+    d2 = decide(FaceScore("S001", 0.9, 0.9, True), None, ok, thr, sync=2.0, require_sync=True)
+    assert d1.accepted and d1.fused_score == pytest.approx(d2.fused_score)
 
 
 def test_dtw_template_update_keeps_base_and_roundtrips(tmp_path):
