@@ -51,6 +51,12 @@ predict:                       # 인증 시 립리딩 (src/lipreading/predict.py
   delay_sec: 0.2               # 인증 때 반응 지연 (없으면 최상위 delay_sec). 학습은 -0.05 그대로, 인증만 바꿔 같은 모델로 비교한
                                # 챌린지 통과(화자 제외, 시드 3개 평균): -0.05 47%, 0.1 57%, 0.2 61%, 0.3 58%, 0.4 51%
   tail_sec: 0.5                # 마지막 단어 구간에 더하는 꼬리
+retrain:                       # 반자동 재학습 + 배포 (scripts/retrain_lipreading.py, src/lipreading/retrain.py)
+  seeds: [42, 1, 2]            # 같은 데이터로도 시드마다 챌린지 통과가 ±15%p 흔들려 여러 시드 평균으로 판단. 최종 모델은 첫 시드
+  margin: 0.05                 # 지난 배포보다 챌린지 통과가 이만큼 넘게 떨어지거나 "그 외" 오인이 이만큼 넘게 오르면 배포 안 함
+  min_genuine_pass: 0.3        # 챌린지 통과(화자 제외) 최소값. 지난 배포가 없는 첫 배포에도 적용 (지금 모델 약 61%)
+  max_wrong_pass: 0.05         # 다른 단어 챌린지(같은 영상, 다른 단어로 채점) 통과율 상한
+  release_prefix: lipreading-v # GitHub Releases 태그 (lipreading-v1, v2, ...)
 mar:                           # 폴백 규칙 (src/lipreading/mar.py), 임시값: scripts/eval_mar.py 로 조정
   smooth: 3                    # 이동평균 프레임 수
   min_range: 0.10              # 구간 안 MAR 변화폭 최소 (정지 사진/말 안 함 거르기)
