@@ -56,6 +56,24 @@ def test_fusion_gate_order_and_text():
     assert d1.accepted and d1.fused_score == pytest.approx(d2.fused_score)
 
 
+def test_audit_log_adds_new_columns_to_old_db(tmp_path):
+    import sqlite3
+
+    from src.common.types import Decision
+    from src.fusion import log_decision
+    db = tmp_path / "audit.sqlite"
+    with sqlite3.connect(db) as con:  # 예전 스키마 (sync_score, fused_score 없음)
+        con.execute("CREATE TABLE audit_log (id INTEGER PRIMARY KEY, ts REAL, user_id TEXT, mode TEXT,"
+                    " challenge_id TEXT, face_sim REAL, challenge_score REAL, personal_score REAL, accepted INTEGER,"
+                    " reasons TEXT, templates_updated INTEGER)")
+    d = Decision(False, ["AV_SYNC_FAIL"], {"face": 0.8, "challenge": 1.0, "personal": 0.9, "sync": 1.2}, 0.87)
+    log_decision(db, "S001", "c1", d)
+    log_decision(db, "S001", "c2", d)
+    with sqlite3.connect(db) as con:
+        rows = con.execute("SELECT challenge_id, sync_score, fused_score, reasons FROM audit_log").fetchall()
+    assert rows == [("c1", 1.2, 0.87, "AV_SYNC_FAIL"), ("c2", 1.2, 0.87, "AV_SYNC_FAIL")]
+
+
 def test_dtw_template_update_keeps_base_and_roundtrips(tmp_path):
     p = DTWPersonalizer()
     p.enroll("S001:3", [utt(10, i) for i in range(3)])

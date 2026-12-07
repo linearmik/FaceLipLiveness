@@ -5,13 +5,12 @@ from pathlib import Path
 
 import numpy as np
 
-from src.auth.audit import log_decision
-from src.fusion import decide
 from src.auth.segment import split_challenge
 from src.challenge import (Challenge, ChallengeExpiredError, ChallengeNotFoundError, ChallengeReusedError,
                            ChallengeStore)
 from src.common.config import ROOT, load_config, load_thresholds
 from src.common.types import Decision, FrameResult, PersonalScore, Utterance
+from src.fusion import decide, log_decision
 from src.personalization import load_default_personalizer
 from src.preprocess import select_quality_frames
 from src.voice import align_to_video, crop, speech_frames, sync_score
