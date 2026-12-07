@@ -47,7 +47,7 @@ flowchart LR
 | ② 얼굴 인식 | `src/face/` | 황유림 | ✅ 구현 | InsightFace buffalo_l(ResNet-50) 512차원 임베딩, 등록 / 1:1 검증 / 1:N 식별. 원본 이미지 없이 임베딩만 저장 |
 | ③ 챌린지 | `src/challenge/` | 이현진 | ✅ 완료 | 단어 8개 중 랜덤 3개, 1회용 uuid, 15초 만료, 같은 단어 연속 금지, 혼동 쌍 분리. 단어는 입 모양(비즘) 거리로 선정 |
 | ④ 립리딩 | `src/lipreading/` | 이현진 | 🟡 구현, 학습 중 | OLKAVS 시각(3D-CNN + ResNet-18) + 음성 프런트엔드 + BiGRU, 단어 8개 + "그 외" 분류기. 학습 모델이 없으면 입 벌림(MAR) 규칙으로 대신 판정 |
-| ⑤ 목소리 개인화 + 입-소리 동기 | `src/voice/`<br/>`src/personalization/` | 김선형 | ✅ 구현<br/>🟡 다른 날 평가 중 | 목소리: ECAPA-TDNN(VoxCeleb) 화자 임베딩 코사인 유사도, 말한 내용과 무관. 팀 3명 같은 날 EER 0%<br/>입-소리 동기: SyncNet으로 보이는 입과 들리는 소리가 맞는지 확인 (더빙 공격 대응). 챌린지 영상 구별률 97%, 임계값 1.9<br/>입술 개인화(1차 시도): DTW, 샴 네트워크. 같은 날 EER 3.9%, 다른 날 약 20%로 떨어져 목소리로 교체 (설정으로 다시 켤 수 있음) |
+| ⑤ 목소리 개인화 + 입-소리 동기 | `src/voice/`<br/>`src/personalization/` | 김선형 | ✅ 완료 | 목소리: ECAPA-TDNN(VoxCeleb) 화자 임베딩 코사인 유사도, 말한 내용과 무관. 팀 3명 같은 날 EER 0%, 처음 보는 날(다른 방) 0.2%<br/>입-소리 동기: SyncNet으로 보이는 입과 들리는 소리가 맞는지 확인 (더빙 공격 대응). 챌린지 영상 구별률 97%, 임계값 1.9<br/>입술 개인화(1차 시도): DTW, 샴 네트워크. 같은 날 EER 3.9%, 다른 날 약 20%로 떨어져 목소리로 교체 (설정으로 다시 켤 수 있음) |
 | ⑥ 점수 융합 | `src/fusion/` | 황유림 | ⏳ 예정 | 판정 순서와 거부 사유 코드, 가중 결합 점수, SQLite 감사로그. 통합 흐름 초안은 `src/auth/` |
 
 공통 자료형(`FrameResult`, `Utterance`, `FaceScore`, `Challenge`, `LipReadResult`, `PersonalScore`, `Decision`)은 `src/common/types.py` 한 파일에 정의되어 있고, 모든 모듈이 이 파일만 import 합니다. 모듈별 입력, 출력 규격은 **[docs/interface.md](docs/interface.md)** 에 있습니다.
@@ -190,8 +190,8 @@ GPU 학습은 [notebooks/train_lipreading_colab.ipynb](notebooks/train_lipreadin
 | `face_thr` | 0.40 | 얼굴 유사도(품질 프레임 평균) 기준 |
 | `face_min_thr` | 0.35 | 발화 도중 프레임별 얼굴 유사도 최솟값 기준 |
 | `challenge_thr` | 0.50 | 챌린지 단어를 말했을 확률(기하평균) 기준 |
-| `personal_thr` | 0.50 (임시) | 목소리 개인화 점수 기준. 다른 날 평가 후 확정 |
-| `sync_thr` | 1.90 | 입-소리 동기(SyncNet 확신도) 기준. 팀 3명 챌린지에서 본인 거부 5%, 더빙 공격 통과 11% |
+| `personal_thr` | 0.82 | 목소리 개인화 점수 기준. 팀 3명 2일(다른 방), 처음 보는 날 EER 0.2% 지점 |
+| `sync_thr` | 1.90 | 입-소리 동기(SyncNet 확신도) 기준. 1일차로 정하고 2일차 확인: 본인 거부 5% 미만, 더빙 공격 통과 약 10% |
 | `fusion_weights` | 얼굴 0.5, 챌린지 0.3, 개인화 0.2 | 융합 점수 가중치 (목소리 개인화 결과를 보고 다시 조정 예정) |
 | `valid_ratio_min` | 0.8 | 얼굴이 잡힌 프레임 비율 하한 |
 

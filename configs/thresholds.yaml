@@ -2,7 +2,7 @@
 face_thr: 0.40          # buffalo_l 검증셋에서 조정
 face_min_thr: 0.35
 challenge_thr: 0.50
-personal_thr: 0.50     # 목소리 개인화, 팀 녹화로 다시 정할 것
-sync_thr: 1.90         # SyncNet 확신도, 팀 3명 챌린지 30개: 본인 거부 5%, 다른 사람 소리 통과 11% (2일차로 확인할 것)
+personal_thr: 0.82     # 목소리 개인화 (ECAPA). 팀 3명 2일(다른 방), 처음 보는 날 EER 0.2% 지점
+sync_thr: 1.90         # SyncNet 확신도. 1일차로 정하고 2일차(다른 방) 확인: 본인 거부 5% 미만, 더빙 통과 약 10%
 fusion_weights: {face: 0.5, challenge: 0.3, personal: 0.2}
 valid_ratio_min: 0.8
