@@ -123,3 +123,15 @@ def test_authenticator_flow_and_update(tmp_path, monkeypatch):
     d2, up2 = auth.authenticate("S001", utt(100, 6, "372", "challenge"), frames, ch, [0.5, 1.5, 2.5], [1.0] * 3,
                                 update=False)
     assert not up2 and len(auth.personal.templates["S001:7"]) == 4
+
+
+def test_warmup_lipreading_falls_back_to_mar(monkeypatch, capsys):
+    pytest.importorskip("torch")
+    import src.lipreading.predict as lp
+    from src.auth import Authenticator
+    monkeypatch.setattr(lp, "checkpoint_candidates", lambda pc: ["a.pt", "b.pt"])
+    monkeypatch.setattr(lp, "_default_classifier", lambda ckpt: None)
+    assert Authenticator._warmup_lipreading() == "mar"
+    assert "MAR" in capsys.readouterr().out
+    monkeypatch.setattr(lp, "_default_classifier", lambda ckpt: object() if ckpt == "b.pt" else None)
+    assert Authenticator._warmup_lipreading() == "b.pt"
