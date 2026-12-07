@@ -18,7 +18,13 @@ def _model(source: str, savedir: str, device: str):
         from speechbrain.inference.speaker import EncoderClassifier
     except ImportError:
         from speechbrain.pretrained import EncoderClassifier
-    return EncoderClassifier.from_hparams(source=source, savedir=savedir, run_opts={"device": device})
+    kw = {}
+    try:  # 기본값(심볼릭 링크)은 Windows 에서 관리자 권한이나 개발자 모드가 없으면 실패 (WinError 1314)
+        from speechbrain.utils.fetching import LocalStrategy
+        kw["local_strategy"] = LocalStrategy.COPY
+    except ImportError:
+        pass
+    return EncoderClassifier.from_hparams(source=source, savedir=savedir, run_opts={"device": device}, **kw)
 
 
 class EcapaEmbedder:

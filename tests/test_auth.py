@@ -4,7 +4,7 @@ import types
 import numpy as np
 import pytest
 
-from src.auth.decide import decide
+from src.fusion import decide, face_gate, reason_text
 from src.auth.segment import split_challenge
 from src.common.config import load_thresholds
 from src.common.types import Challenge, FaceScore, FrameResult, PersonalScore, Utterance
@@ -38,6 +38,40 @@ def test_decide_rules():
     assert "PERSONAL_MISMATCH" in decide(good_face, None, PersonalScore("S001", 1, 0.1, False, "dtw"), thr).reasons
     assert decide(good_face, None, ok, thr, challenge_error="CHALLENGE_REUSED").reasons == ["CHALLENGE_REUSED"]
     assert "FACE_TRACKING_LOST" in decide(good_face, None, ok, thr, valid_ratio=0.5).reasons
+
+
+def test_fusion_gate_order_and_text():
+    thr = load_thresholds()
+    ok = PersonalScore("S001", 0.0, 0.99, True, "voice")
+    assert face_gate(FaceScore("S001", 0.9, 0.9, True), thr) == []
+    assert face_gate(None, thr, valid_ratio=0.0) == ["FACE_TRACKING_LOST", "FACE_MISMATCH"]
+    # 사유는 판정 순서대로
+    d = decide(FaceScore("S001", 0.1, 0.0, False), None, None, thr, challenge_error="CHALLENGE_REUSED",
+               sync=0.0, require_sync=True)
+    assert d.reasons == ["FACE_MISMATCH", "CHALLENGE_REUSED", "AV_SYNC_FAIL", "PERSONAL_MISMATCH"]
+    assert reason_text("FACE_MISMATCH") != "FACE_MISMATCH" and reason_text("UNKNOWN") == "UNKNOWN"
+    # 입-소리 동기는 융합 점수에 넣지 않는다
+    d1 = decide(FaceScore("S001", 0.9, 0.9, True), None, ok, thr, sync=5.0, require_sync=True)
+    d2 = decide(FaceScore("S001", 0.9, 0.9, True), None, ok, thr, sync=2.0, require_sync=True)
+    assert d1.accepted and d1.fused_score == pytest.approx(d2.fused_score)
+
+
+def test_audit_log_adds_new_columns_to_old_db(tmp_path):
+    import sqlite3
+
+    from src.common.types import Decision
+    from src.fusion import log_decision
+    db = tmp_path / "audit.sqlite"
+    with sqlite3.connect(db) as con:  # 예전 스키마 (sync_score, fused_score 없음)
+        con.execute("CREATE TABLE audit_log (id INTEGER PRIMARY KEY, ts REAL, user_id TEXT, mode TEXT,"
+                    " challenge_id TEXT, face_sim REAL, challenge_score REAL, personal_score REAL, accepted INTEGER,"
+                    " reasons TEXT, templates_updated INTEGER)")
+    d = Decision(False, ["AV_SYNC_FAIL"], {"face": 0.8, "challenge": 1.0, "personal": 0.9, "sync": 1.2}, 0.87)
+    log_decision(db, "S001", "c1", d)
+    log_decision(db, "S001", "c2", d)
+    with sqlite3.connect(db) as con:
+        rows = con.execute("SELECT challenge_id, sync_score, fused_score, reasons FROM audit_log").fetchall()
+    assert rows == [("c1", 1.2, 0.87, "AV_SYNC_FAIL"), ("c2", 1.2, 0.87, "AV_SYNC_FAIL")]
 
 
 def test_dtw_template_update_keeps_base_and_roundtrips(tmp_path):
@@ -89,3 +123,16 @@ def test_authenticator_flow_and_update(tmp_path, monkeypatch):
     d2, up2 = auth.authenticate("S001", utt(100, 6, "372", "challenge"), frames, ch, [0.5, 1.5, 2.5], [1.0] * 3,
                                 update=False)
     assert not up2 and len(auth.personal.templates["S001:7"]) == 4
+
+
+def test_warmup_lipreading_falls_back_to_mar(monkeypatch, capsys):
+    pytest.importorskip("torch")
+    import importlib
+    lp = importlib.import_module("src.lipreading.predict")  # src.lipreading.predict 는 함수 이름과 겹침
+    from src.auth import Authenticator
+    monkeypatch.setattr(lp, "checkpoint_candidates", lambda pc: ["a.pt", "b.pt"])
+    monkeypatch.setattr(lp, "_default_classifier", lambda ckpt: None)
+    assert Authenticator._warmup_lipreading() == "mar"
+    assert "MAR" in capsys.readouterr().out
+    monkeypatch.setattr(lp, "_default_classifier", lambda ckpt: object() if ckpt == "b.pt" else None)
+    assert Authenticator._warmup_lipreading() == "b.pt"

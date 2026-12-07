@@ -5,16 +5,15 @@ from pathlib import Path
 
 import numpy as np
 
-from src.auth.audit import log_decision
-from src.auth.decide import decide
 from src.auth.segment import split_challenge
 from src.challenge import (Challenge, ChallengeExpiredError, ChallengeNotFoundError, ChallengeReusedError,
                            ChallengeStore)
 from src.common.config import ROOT, load_config, load_thresholds
 from src.common.types import Decision, FrameResult, PersonalScore, Utterance
+from src.fusion import decide, log_decision
 from src.personalization import load_default_personalizer
 from src.preprocess import select_quality_frames
-from src.voice import align_to_video, crop, speech_frames, sync_score
+from src.voice import SR, align_to_video, crop, speech_frames, sync_score
 
 CHALLENGE_ERRORS = {ChallengeExpiredError: "CHALLENGE_EXPIRED", ChallengeReusedError: "CHALLENGE_REUSED",
                     ChallengeNotFoundError: "CHALLENGE_NOT_FOUND"}
@@ -62,6 +61,34 @@ class Authenticator:
             self.personal.load_templates(self.templates_path)
         except FileNotFoundError:
             pass
+
+    def warmup(self) -> dict:
+        # 실시간 데모: 모델을 시작할 때 한 번에 불러와 첫 인증이 느리지 않게 (모두 lru_cache 라 다음부터는 재사용)
+        from src import face
+        face.embed([np.zeros((112, 112, 3), np.uint8)])
+        status = {"face": "buffalo_l"}
+        if self.is_voice:
+            self.personal.embed(np.zeros(SR, np.float32), SR)
+            status["personal"] = "ecapa"
+        if self.is_voice and self.sync_cfg.get("method", "envelope") == "syncnet":
+            from src.voice.syncnet import load_model
+            load_model()
+            status["sync"] = "syncnet"
+        status["lipreading"] = self._warmup_lipreading()
+        return status
+
+    @staticmethod
+    def _warmup_lipreading() -> str:
+        # predict() 와 같은 순서로 체크포인트를 찾는다. 하나도 없으면 predict() 는 MAR 규칙으로 대신한다
+        from src.lipreading.predict import _default_classifier, checkpoint_candidates
+        pc = load_config("lipreading").get("predict", {})
+        if pc.get("use_model", True):
+            for ckpt in checkpoint_candidates(pc):
+                if _default_classifier(ckpt) is not None:
+                    return ckpt
+        print("[warn] 립리딩 가중치를 찾지 못해 MAR 규칙(입 벌림 비율)으로 대신합니다. "
+              f"configs/lipreading.yaml predict.checkpoints 위치를 확인하세요: {checkpoint_candidates(pc)}")
+        return "mar"
 
     def enroll(self, user_id: str, faces: list[np.ndarray], digit_utts: dict[int, list[Utterance]] | None = None,
                audios: list[np.ndarray] | None = None) -> None:

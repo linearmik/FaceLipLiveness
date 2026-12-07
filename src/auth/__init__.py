@@ -1,4 +1,4 @@
-from src.auth.decide import decide
+from src.fusion import decide
 from src.auth.pipeline import Authenticator, consume_challenge, face_samples
 from src.auth.segment import split_challenge
 
