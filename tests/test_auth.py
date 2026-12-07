@@ -127,7 +127,8 @@ def test_authenticator_flow_and_update(tmp_path, monkeypatch):
 
 def test_warmup_lipreading_falls_back_to_mar(monkeypatch, capsys):
     pytest.importorskip("torch")
-    import src.lipreading.predict as lp
+    import importlib
+    lp = importlib.import_module("src.lipreading.predict")  # src.lipreading.predict 는 함수 이름과 겹침
     from src.auth import Authenticator
     monkeypatch.setattr(lp, "checkpoint_candidates", lambda pc: ["a.pt", "b.pt"])
     monkeypatch.setattr(lp, "_default_classifier", lambda ckpt: None)
