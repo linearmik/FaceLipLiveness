@@ -10,7 +10,7 @@
 | 5 | ③ 챌린지 | 이현진 |  제안 (v0.9 숫자 → 단어 8개, 녹화 도구에 반영됨) |
 | 6 | ④ 립리딩 | 이현진 |  제안 |
 | 7 | ⑤ 입술 개인화 | 김선형 |  확정 (v1 DTW) |
-| 8 | ⑥ 점수 융합, 감사로그 | 황유림 |  제안 |
+| 8 | ⑥ 점수 융합, 감사로그 | 황유림 |  확정 (실측은 잠정) |
 | 9, 10 | 설정 파일, 인증 타임라인 | 전원 |  제안 |
 
 ## 0. 모듈 구성과 담당
@@ -306,7 +306,7 @@ decision, updated = auth.authenticate(user_id, utt, frames, challenge, onsets, d
 ```
 
 - 흐름: 얼굴(`face_samples`: 품질 상위 5장 + 1초에 1장 → `src.face.verify`) → 챌린지 오류 코드 → `split_challenge`로 숫자 구간 [표시 시각 i, 다음 표시 시각) + 반응 지연(마지막은 표시 시간 + 꼬리 0.5초)을 잘라 숫자별 개인화 점수 평균 → 립리딩(`NotImplementedError`면 건너뛰고 `scores["skipped"]`에 기록) → 판정 → 템플릿 갱신 → 감사로그(`data/enrolled/audit.sqlite`).
-- 판정 `src/auth/decide.py`는 8장 규칙을 그대로 구현한 **임시 버전**이다. 모든 조건이 게이트이고, `fused_score`는 있는 점수만으로 가중치를 다시 나눈 참고값. 황유림이 `src/fusion/`을 만들면 `pipeline.py`에서 `decide`만 바꾸면 된다.
+- 판정과 감사로그는 `src/fusion/`(8장)으로 옮겼다. `pipeline.py`는 `from src.fusion import decide, log_decision`만 쓴다.
 - 템플릿 갱신 조건: 통과 + 얼굴 유사도 ≥ `face_thr + face_margin` + 개인화 점수 ≥ `personal_thr + personal_margin` (configs/personalization.yaml `update`). 남의 영상이 템플릿에 섞이지 않게 기준을 판정보다 높게 둔다.
 - 스크립트:
   - 등록 `python scripts/enroll_user.py --user S001 --sessions 20261113_s1,20261123_s1`
@@ -324,30 +324,34 @@ decision, updated = auth.authenticate(user_id, utt, frames, challenge, onsets, d
 - 평가: `python scripts/eval_voice.py` → 목소리 같은 날, 처음 보는 날 사람별 EER(숫자 소리 등록 → 챌린지 소리 인증)과 동기 EER(자기 입 + 자기 소리 vs 자기 입 + 다른 사람 소리). 나온 임계값을 `thresholds.yaml`의 `personal_thr`, `sync_thr`에 넣는다.
 - 한계: 녹음 재생과 AI 목소리 복제는 목소리 점수만으로 못 막는다. 랜덤 숫자(립리딩)와 입-소리 동기로 막는 구조이고, 위조 음성 전용 탐지는 범위 밖.
 
-## 8. ⑥ 점수 융합 (`src/fusion/`) 제안
-
-> 수정 가능. 거부 사유 코드는 데모 화면에 표시되므로 정해지면 김선형에게 알려 줄 것.
+## 8. ⑥ 점수 융합 (`src/fusion/`) 확정 (실측은 잠정)
 
 ```python
-def decide(face: FaceScore, lip: LipReadResult, personal: PersonalScore | None) -> Decision
+from src.fusion import decide, face_gate, fused_score, log_decision, reason_text
+d = decide(face, lip, personal, thr, valid_ratio=1.0, challenge_error=None, sync=None, require_sync=False)
+reasons = face_gate(face, thr, valid_ratio)          # 챌린지 전 1초 얼굴 확인에서 바로 거부할 때
+log_decision(db_path, user_id, challenge_id, d, templates_updated=False, mode="1:1", actual_user=None)
 ```
 
 | `Decision` 필드 | 설명 |
 |------|------|
-| `accepted` | 최종 통과 여부 |
-| `reasons` | 거부 사유 코드 목록 |
-| `scores` | `{"face": .., "face_min": .., "challenge": .., "personal": ..}` |
-| `fused_score` | 가중 결합 점수 |
+| `accepted` | 최종 통과 여부 (거부 사유가 하나도 없을 때) |
+| `reasons` | 거부 사유 코드 목록 (아래 판정 순서대로 정렬) |
+| `scores` | `face`, `face_min`, `challenge`, `challenge_pred`, `challenge_method`, `personal`, `personal_method`, `sync`, `skipped`. 통합 인증이 `challenge_words`, `challenge_word_probs`(단어별 정답 확률)를 덧붙임 |
+| `fused_score` | 얼굴, 챌린지, 목소리 점수의 가중합 (`fusion_weights`, 없는 점수는 빼고 가중치를 다시 나눔). 판정에는 쓰지 않는 참고값 |
 
-판정 순서 (거부 사유 코드):
-1. `FACE_TRACKING_LOST`: 유효 프레임 80% 미만
-2. `FACE_MISMATCH`: `similarity < face_thr` → 즉시 거부 (게이트)
-3. `FACE_SWITCHED`: `min_similarity < face_min_thr`
-4. `CHALLENGE_EXPIRED` / `CHALLENGE_REUSED`
-5. `CHALLENGE_MISMATCH`: `challenge_score < challenge_thr`
-6. `PERSONAL_MISMATCH`: 개인화 점수 미달 (초기에는 보조 점수, 가중합으로만 반영)
+판정 순서 (거부 사유 코드, `reason_text(code)`로 화면 문구). 모든 항목이 게이트다.
+1. `FACE_TRACKING_LOST`: 얼굴이 잡힌 프레임 비율 < `valid_ratio_min`
+2. `FACE_MISMATCH`: 얼굴 유사도 < `face_thr`
+3. `FACE_SWITCHED`: 프레임별 최소 유사도 < `face_min_thr`
+4. `CHALLENGE_NOT_FOUND` / `CHALLENGE_EXPIRED` / `CHALLENGE_REUSED`: 챌린지 오류
+5. `CHALLENGE_MISMATCH`: 챌린지 단어 정답 확률의 기하평균 < `challenge_thr`
+6. `AV_SYNC_FAIL`: 입-소리 동기 < `sync_thr` (소리가 필요한 설정에서 소리가 없어도 거부)
+7. `PERSONAL_MISMATCH`: 목소리 개인화 점수 < `personal_thr`
 
-### 감사로그 (SQLite `audit_log` 테이블)
+입-소리 동기(SyncNet 확신도)는 0~1 범위가 아니라서 `fused_score`에 넣지 않고 게이트로만 쓴다.
+
+### 감사로그 (SQLite `audit_log` 테이블, `data/enrolled/audit.sqlite`)
 
 | 컬럼 | 타입 | 설명 |
 |------|------|------|
@@ -355,14 +359,27 @@ def decide(face: FaceScore, lip: LipReadResult, personal: PersonalScore | None) 
 | `ts` | REAL | 시각 |
 | `user_id` | TEXT | 시도한 ID |
 | `mode` | TEXT | `"1:1"` / `"1:N"` |
-| `challenge_id` | TEXT | |
-| `face_sim` | REAL | |
+| `challenge_id` | TEXT | 1초 얼굴 확인에서 거부되면 `"-"` |
+| `face_sim`, `face_min` | REAL | 얼굴 유사도, 프레임별 최소값 |
 | `challenge_score` | REAL | |
 | `personal_score` | REAL | |
+| `sync_score` | REAL | |
+| `fused_score` | REAL | |
 | `accepted` | INTEGER | 0/1 |
 | `reasons` | TEXT | 쉼표 구분 |
+| `templates_updated` | INTEGER | 템플릿 갱신 여부 |
+| `actual_user` | TEXT | 평가용, 실제 시도한 사람 (`realtime_auth.py --actual`) |
+| `challenge_method` | TEXT | 립리딩 방법 (모델 / MAR 폴백) |
+| `challenge_words`, `challenge_pred` | TEXT | 챌린지 단어 번호, 예측 번호 (쉼표 구분, 8 = 그 외) |
+| `challenge_word_probs` | TEXT | 단어별 정답 확률 (쉼표 구분) |
 
-영상과 이미지는 로그에 저장하지 않는다.
+예전 DB는 처음 기록할 때 없는 컬럼을 `ALTER TABLE ADD COLUMN`으로 추가한다. 영상, 이미지, 소리는 로그에 저장하지 않는다.
+
+### 8.1 실시간 데모 (`scripts/realtime_auth.py`)
+
+- 흐름: 스페이스 → 1초 얼굴 확인(`face_gate`, 실패하면 챌린지 없이 거부하고 기록) → 단어 3개를 1.5초 간격으로 표시(앞 0.5초, 끝 1.0초 여유)하며 영상과 소리 녹화 → 프레임을 25fps로 맞춰 발화 하나로 묶음 → `Authenticator.authenticate` → 결과 화면(항목별 점수, 거부 사유, 단어별 립리딩 결과, 처리 시간).
+- 카메라 읽기와 프레임 전처리는 스레드로 나눠 촬영 중 프레임이 밀리지 않게 하고, 촬영이 끝나면 녹음을 바로 멈춘다.
+- 평가: `--actual`로 실제 시도한 사람을 남기고 `scripts/eval_realtime.py`로 FRR/FAR, 항목별 분포, 단어별 립리딩 정답률을 본다. 2026-12-07 잠정 실측(본인 13회, 타인 12회)은 README "실시간 데모 실측" 참고.
 
 ---
 
@@ -415,3 +432,4 @@ valid_ratio_min: 0.8
 | v1.0 | 2026-11-23 | 통합 인증 src/auth (7.4), 템플릿 갱신, DTW posvel 특징 | 김선형 |
 | v1.1 | 2026-11-30 | 챌린지 숫자 → 단어 8개 + 립리딩 "그 외" 클래스. `Challenge.digits`→`words`, `LipReadResult.pred_digits`/`per_digit_match`→`pred_words`/`per_word_match`, `utt_type="word"`, 녹화 `prompt_texts`, `slot_sec` 1.5 (2, 5, 6, 9, 10장) | 이현진 |
 | v1.2 | 2026-11-30 | 개인화를 목소리로 변경, 입-소리 동기 검사 (7.5), 통합 인증을 단어 챌린지에 맞춤 | 김선형 |
+| v1.3 | 2026-12-07 | 점수 융합 src/fusion 확정 (8장: 판정 순서, CHALLENGE_NOT_FOUND / AV_SYNC_FAIL 추가, 감사로그 컬럼), 실시간 데모와 평가 (8.1) | 황유림 |
