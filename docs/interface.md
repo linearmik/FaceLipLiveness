@@ -323,7 +323,7 @@ decision, updated = auth.authenticate(user_id, utt, frames, challenge, onsets, d
 | 목소리 EER (사람별 평균) | 0.0% | 0.2% |
 | 입-소리 동기 (SyncNet, 챌린지, 다른 사람 소리 구별률) | 97% (1일차) | 98% (2일차) |
 
-- `personal_thr: 0.82` (목소리, 처음 보는 날 EER 지점), `sync_thr: 1.90` (SyncNet 확신도, 1일차 본인 거부 5% 지점, 2일차에서 확인: 본인 거부 5% 미만, 더빙 통과 약 10%)
+- `personal_thr: 0.75` (목소리. 녹화 평가의 처음 보는 날 EER 지점은 0.82였지만, 실시간 데모 3명에서 본인 최저 0.754, 공격 최고 0.725라 그 사이로 조정), `sync_thr: 1.90` (SyncNet 확신도, 1일차 본인 거부 5% 지점, 2일차에서 확인: 본인 거부 5% 미만, 더빙 통과 약 10%)
 
 ### 모델 (git 제외, `python scripts/download_models.py`로 미리 받기)
 - `models/ecapa/`: SpeechBrain ECAPA-TDNN (VoxCeleb, 192차원). Hugging Face에서 받음
